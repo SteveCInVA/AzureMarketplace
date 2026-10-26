@@ -1,0 +1,29 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Bicep: build to package",
+      "type": "shell",
+      "command": "az bicep build --file ./src/mainTemplate.bicep --outfile ./package/mainTemplate.json",
+      "problemMatcher": []
+    },
+    {
+      "label": "Marketplace: build, test and package",
+      "type": "shell",
+      "command": "pwsh -NoProfile -File ./scripts/build.ps1 -Version ${input:version}",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Azure: test deployment",
+      "type": "shell",
+      "command": "pwsh -NoProfile -File ./scripts/deploy-test.ps1 -ResourceGroup ${input:resourceGroup} -Location ${input:location}",
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    { "id": "version", "type": "promptString", "description": "Package version", "default": "0.0.1" },
+    { "id": "resourceGroup", "type": "promptString", "description": "Test resource group", "default": "rg-mkt-test" },
+    { "id": "location", "type": "promptString", "description": "Azure region", "default": "eastus" }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/0.1.2-preview/CreateUIDefinition.MultiVm.json#",
+  "handler": "Microsoft.Azure.CreateUIDef",
+  "version": "0.1.2-preview",
+  "parameters": {
+    "config": {
+      "isWizard": true,
+      "basics": {
+        "description": "Deploys a secure general-purpose v2 storage account into your subscription."
+      }
+    },
+    "basics": [],
+    "steps": [
+      {
+        "name": "storageConfig",
+        "label": "Storage settings",
+        "elements": [
+          {
+            "name": "storageAccountPrefix",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Storage account name prefix",
+            "defaultValue": "stmkt",
+            "toolTip": "3-11 lowercase letters or numbers. A unique suffix is added automatically.",
+            "constraints": {
+              "required": true,
+              "regex": "^[a-z0-9]{3,11}$",
+              "validationMessage": "Use 3-11 lowercase letters or numbers only."
+            },
+            "visible": true
+          },
+          {
+            "name": "storageSku",
+            "type": "Microsoft.Common.DropDown",
+            "label": "Redundancy",
+            "defaultValue": "Locally-redundant storage (LRS)",
+            "toolTip": "How the data is replicated.",
+            "constraints": {
+              "required": true,
+              "allowedValues": [
+                { "label": "Locally-redundant storage (LRS)", "value": "Standard_LRS" },
+                { "label": "Zone-redundant storage (ZRS)", "value": "Standard_ZRS" },
+                { "label": "Geo-redundant storage (GRS)", "value": "Standard_GRS" },
+                { "label": "Read-access geo-redundant storage (RA-GRS)", "value": "Standard_RAGRS" }
+              ]
+            },
+            "visible": true
+          },
+          {
+            "name": "accessTier",
+            "type": "Microsoft.Common.OptionsGroup",
+            "label": "Default access tier",
+            "defaultValue": "Hot",
+            "toolTip": "Hot for frequently accessed data, Cool for infrequently accessed data.",
+            "constraints": {
+              "required": true,
+              "allowedValues": [
+                { "label": "Hot", "value": "Hot" },
+                { "label": "Cool", "value": "Cool" }
+              ]
+            },
+            "visible": true
+          },
+          {
+            "name": "allowSharedKeyAccess",
+            "type": "Microsoft.Common.CheckBox",
+            "label": "Allow storage account key access",
+            "toolTip": "Leave cleared to require Microsoft Entra ID authorization.",
+            "visible": true
+          }
+        ]
+      }
+    ],
+    "outputs": {
+      "location": "[location()]",
+      "storageAccountPrefix": "[steps('storageConfig').storageAccountPrefix]",
+      "storageSku": "[steps('storageConfig').storageSku]",
+      "accessTier": "[steps('storageConfig').accessTier]",
+      "allowSharedKeyAccess": "[steps('storageConfig').allowSharedKeyAccess]"
+    }
+  }
+}
