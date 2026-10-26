@@ -6,11 +6,77 @@
     "config": {
       "isWizard": true,
       "basics": {
-        "description": "Deploys a secure general-purpose v2 storage account into your subscription."
+        "description": "Deploys Storage, Container Registry, PostgreSQL Flexible Server, and Key Vault into your subscription."
       }
     },
     "basics": [],
     "steps": [
+      {
+        "name": "solutionConfig",
+        "label": "Solution settings",
+        "elements": [
+          {
+            "name": "solutionPrefix",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Solution name prefix",
+            "defaultValue": "deeplynx",
+            "toolTip": "3-10 lowercase letters or numbers, starting with a letter. A unique suffix is added automatically.",
+            "constraints": {
+              "required": true,
+              "regex": "^[a-z][a-z0-9]{2,9}$",
+              "validationMessage": "Use 3-10 lowercase letters or numbers, starting with a letter."
+            },
+            "visible": true
+          },
+          {
+            "name": "containerRegistrySku",
+            "type": "Microsoft.Common.DropDown",
+            "label": "Container Registry tier",
+            "defaultValue": "Basic",
+            "toolTip": "Select the registry pricing tier.",
+            "constraints": {
+              "required": true,
+              "allowedValues": [
+                { "label": "Basic", "value": "Basic" },
+                { "label": "Standard", "value": "Standard" },
+                { "label": "Premium", "value": "Premium" }
+              ]
+            },
+            "visible": true
+          },
+          {
+            "name": "postgresqlAdministratorLogin",
+            "type": "Microsoft.Common.TextBox",
+            "label": "PostgreSQL administrator login",
+            "defaultValue": "dladmin",
+            "toolTip": "Start with a lowercase letter; use letters and numbers. Reserved administrator names are not allowed.",
+            "constraints": {
+              "required": true,
+              "regex": "^(?!(?:admin|administrator|azure_superuser|azure_pg_admin|guest|public|root|postgres)$)[a-z][a-z0-9]{0,62}$",
+              "validationMessage": "Use 1-63 lowercase letters or numbers, starting with a letter, and avoid reserved names."
+            },
+            "visible": true
+          },
+          {
+            "name": "postgresqlAdministratorPassword",
+            "type": "Microsoft.Common.PasswordBox",
+            "label": {
+              "password": "PostgreSQL administrator password",
+              "confirmPassword": "Confirm password"
+            },
+            "toolTip": "Use 12-128 characters including uppercase, lowercase, numbers, and symbols. The password cannot contain the administrator login.",
+            "constraints": {
+              "required": true,
+              "regex": "^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^a-zA-Z0-9]).{12,128}$",
+              "validationMessage": "Use 12-128 characters including uppercase, lowercase, numbers, and symbols."
+            },
+            "options": {
+              "hideConfirmation": false
+            },
+            "visible": true
+          }
+        ]
+      },
       {
         "name": "storageConfig",
         "label": "Storage settings",
@@ -19,7 +85,7 @@
             "name": "storageAccountPrefix",
             "type": "Microsoft.Common.TextBox",
             "label": "Storage account name prefix",
-            "defaultValue": "stmkt",
+            "defaultValue": "dlstg",
             "toolTip": "3-11 lowercase letters or numbers. A unique suffix is added automatically.",
             "constraints": {
               "required": true,
@@ -72,6 +138,10 @@
     ],
     "outputs": {
       "location": "[location()]",
+      "solutionPrefix": "[steps('solutionConfig').solutionPrefix]",
+      "containerRegistrySku": "[steps('solutionConfig').containerRegistrySku]",
+      "postgresqlAdministratorLogin": "[steps('solutionConfig').postgresqlAdministratorLogin]",
+      "postgresqlAdministratorPassword": "[steps('solutionConfig').postgresqlAdministratorPassword]",
       "storageAccountPrefix": "[steps('storageConfig').storageAccountPrefix]",
       "storageSku": "[steps('storageConfig').storageSku]",
       "accessTier": "[steps('storageConfig').accessTier]",
