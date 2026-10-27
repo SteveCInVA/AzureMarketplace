@@ -6,7 +6,7 @@
     "config": {
       "isWizard": true,
       "basics": {
-        "description": "Deploys Storage, Container Registry, PostgreSQL Flexible Server, and Key Vault into your subscription."
+        "description": "Deploys Storage, Container Registry, PostgreSQL Flexible Server, Key Vault, and an AKS Automatic cluster with Microsoft Entra authentication into your subscription."
       }
     },
     "basics": [],

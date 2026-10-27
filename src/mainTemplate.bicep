@@ -1,8 +1,8 @@
 // mainTemplate.bicep
-// Solution template for Azure Marketplace: storage, registry, PostgreSQL, and Key Vault.
+// Solution template for Azure Marketplace: storage, registry, PostgreSQL, Key Vault, and AKS.
 // Build to ARM JSON before packaging:  az bicep build --file .\mainTemplate.bicep --outdir .\
 
-metadata description = 'Deploys StorageV2, Azure Container Registry, PostgreSQL Flexible Server, and Key Vault for an Azure Marketplace private plan.'
+metadata description = 'Deploys StorageV2, Azure Container Registry, PostgreSQL Flexible Server, Key Vault, and AKS Automatic for an Azure Marketplace private plan.'
 
 @description('Location for all resources. arm-ttk expects this default.')
 param location string = resourceGroup().location
@@ -31,7 +31,7 @@ param accessTier string = 'Hot'
 @description('Allow Shared Key (account key) authorization. Keep false to require Microsoft Entra ID.')
 param allowSharedKeyAccess bool = false
 
-@description('Lowercase letters and numbers, starting with a letter. Used to name the registry, PostgreSQL server, and vault.')
+@description('Lowercase letters and numbers, starting with a letter. Used to name the registry, PostgreSQL server, vault, and AKS cluster.')
 @minLength(3)
 @maxLength(10)
 param solutionPrefix string = 'mkt'
@@ -102,6 +102,19 @@ module keyVault './modules/keyVault.bicep' = {
   }
 }
 
+module aks './modules/aks.bicep' = {
+  name: 'aks'
+  params: {
+    location: location
+    name: '${solutionPrefix}-aks-${uniqueString(resourceGroup().id)}'
+    containerRegistryName: containerRegistry.outputs.name
+    tags: tags
+  }
+}
+
+output aksClusterId string = aks.outputs.id
+output aksClusterName string = aks.outputs.name
+output aksClusterFqdn string = aks.outputs.fqdn
 output storageAccountName string = storageAccount.outputs.name
 output storageAccountId string = storageAccount.outputs.id
 output blobEndpoint string = storageAccount.outputs.blobEndpoint
