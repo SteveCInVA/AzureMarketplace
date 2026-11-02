@@ -6,14 +6,14 @@
     "config": {
       "isWizard": true,
       "basics": {
-        "description": "Deploys Storage, Container Registry, PostgreSQL Flexible Server, Key Vault, and an AKS Automatic cluster with Microsoft Entra authentication into your subscription."
+        "description": "Deploys Storage, Container Registry, PostgreSQL Flexible Server, and Key Vault. App Service hosting is not included."
       }
     },
     "basics": [],
     "steps": [
       {
         "name": "solutionConfig",
-        "label": "Solution settings",
+        "label": "Solution Settings",
         "elements": [
           {
             "name": "solutionPrefix",
@@ -27,13 +27,99 @@
               "validationMessage": "Use 3-10 lowercase letters or numbers, starting with a letter."
             },
             "visible": true
+          }
+        ]
+      },
+      {
+        "name": "hostingConfig",
+        "label": "App Service Settings",
+        "elements": [
+          {
+            "name": "appServiceSku",
+            "type": "Microsoft.Common.DropDown",
+            "label": "App Service plan size",
+            "defaultValue": "Premium v4 P0v4",
+            "toolTip": "Production and staging share capacity. Confirm regional availability before deployment.",
+            "constraints": {
+              "required": true,
+              "allowedValues": [
+                { "label": "Standard S1", "value": "S1" },
+                { "label": "Standard S2", "value": "S2" },
+                { "label": "Standard S3", "value": "S3" },
+                { "label": "Premium v4 P0v4", "value": "P0v4" },
+                { "label": "Premium v4 P1v4", "value": "P1v4" },
+                { "label": "Premium v4 P2v4", "value": "P2v4" },
+                { "label": "Premium v4 P3v4", "value": "P3v4" }
+              ]
+            },
+            "visible": true
           },
+          {
+            "name": "appServiceAutoscaleEnabled",
+            "type": "Microsoft.Common.CheckBox",
+            "label": "Enable CPU-based autoscaling",
+            "defaultValue": true,
+            "toolTip": "Scale out above 70% average CPU for 10 minutes; scale in below 30% for 15 minutes. Each action has a 5-minute cooldown.",
+            "visible": true
+          },
+          {
+            "name": "appServiceMinimumInstanceCount",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Minimum and default instance count",
+            "defaultValue": "1",
+            "toolTip": "Also the initial capacity and fixed capacity when autoscaling is disabled. Standard supports 1-10; Premium v4 supports 1-30.",
+            "constraints": {
+              "required": true,
+              "validations": [
+                {
+                  "regex": "^([1-9]|[12][0-9]|30)$",
+                  "message": "Enter a whole number from 1 to 30."
+                },
+                {
+                  "isValid": "[if(startsWith(steps('hostingConfig').appServiceSku, 'P'), true, lessOrEquals(int(steps('hostingConfig').appServiceMinimumInstanceCount), 10))]",
+                  "message": "Standard plans support at most 10 instances."
+                }
+              ]
+            },
+            "visible": true
+          },
+          {
+            "name": "appServiceMaximumInstanceCount",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Maximum instance count",
+            "defaultValue": "3",
+            "toolTip": "Must be at least the minimum. Additional instances increase compute charges.",
+            "constraints": {
+              "required": true,
+              "validations": [
+                {
+                  "regex": "^([1-9]|[12][0-9]|30)$",
+                  "message": "Enter a whole number from 1 to 30."
+                },
+                {
+                  "isValid": "[greaterOrEquals(int(steps('hostingConfig').appServiceMaximumInstanceCount), int(steps('hostingConfig').appServiceMinimumInstanceCount))]",
+                  "message": "Maximum instances must be at least the minimum."
+                },
+                {
+                  "isValid": "[if(startsWith(steps('hostingConfig').appServiceSku, 'P'), true, lessOrEquals(int(steps('hostingConfig').appServiceMaximumInstanceCount), 10))]",
+                  "message": "Standard plans support at most 10 instances."
+                }
+              ]
+            },
+            "visible": true
+          }
+        ]
+      },
+      {
+        "name": "containerRegistryConfig",
+        "label": "Container Registry Settings",
+        "elements": [
           {
             "name": "containerRegistrySku",
             "type": "Microsoft.Common.DropDown",
             "label": "Container Registry tier",
             "defaultValue": "Basic",
-            "toolTip": "Select the registry pricing tier.",
+            "toolTip": "Select the registry pricing tier.  Options may be viewed at https://azure.microsoft.com/en-us/pricing/details/container-registry/",
             "constraints": {
               "required": true,
               "allowedValues": [
@@ -43,7 +129,13 @@
               ]
             },
             "visible": true
-          },
+          }
+        ]
+      },
+      {
+        "name": "postgresqlConfig",
+        "label": "Postgresql Settings",
+        "elements": [
           {
             "name": "postgresqlAdministratorLogin",
             "type": "Microsoft.Common.TextBox",
@@ -79,18 +171,18 @@
       },
       {
         "name": "storageConfig",
-        "label": "Storage settings",
+        "label": "Storage Settings",
         "elements": [
           {
             "name": "storageAccountPrefix",
             "type": "Microsoft.Common.TextBox",
             "label": "Storage account name prefix",
-            "defaultValue": "dlstg",
-            "toolTip": "3-11 lowercase letters or numbers. A unique suffix is added automatically.",
+            "defaultValue": "st",
+            "toolTip": "2-11 lowercase letters or numbers. A unique suffix is added automatically.",
             "constraints": {
               "required": true,
-              "regex": "^[a-z0-9]{3,11}$",
-              "validationMessage": "Use 3-11 lowercase letters or numbers only."
+              "regex": "^[a-z0-9]{2,11}$",
+              "validationMessage": "Use 2-11 lowercase letters or numbers only."
             },
             "visible": true
           },
@@ -112,24 +204,10 @@
             "visible": true
           },
           {
-            "name": "accessTier",
-            "type": "Microsoft.Common.OptionsGroup",
-            "label": "Default access tier",
-            "defaultValue": "Hot",
-            "toolTip": "Hot for frequently accessed data, Cool for infrequently accessed data.",
-            "constraints": {
-              "required": true,
-              "allowedValues": [
-                { "label": "Hot", "value": "Hot" },
-                { "label": "Cool", "value": "Cool" }
-              ]
-            },
-            "visible": true
-          },
-          {
             "name": "allowSharedKeyAccess",
             "type": "Microsoft.Common.CheckBox",
             "label": "Allow storage account key access",
+            "defaultValue": false,
             "toolTip": "Leave cleared to require Microsoft Entra ID authorization.",
             "visible": true
           }
@@ -139,12 +217,15 @@
     "outputs": {
       "location": "[location()]",
       "solutionPrefix": "[steps('solutionConfig').solutionPrefix]",
-      "containerRegistrySku": "[steps('solutionConfig').containerRegistrySku]",
-      "postgresqlAdministratorLogin": "[steps('solutionConfig').postgresqlAdministratorLogin]",
-      "postgresqlAdministratorPassword": "[steps('solutionConfig').postgresqlAdministratorPassword]",
+      "appServiceSku": "[steps('hostingConfig').appServiceSku]",
+      "appServiceAutoscaleEnabled": "[steps('hostingConfig').appServiceAutoscaleEnabled]",
+      "appServiceMinimumInstanceCount": "[int(steps('hostingConfig').appServiceMinimumInstanceCount)]",
+      "appServiceMaximumInstanceCount": "[int(steps('hostingConfig').appServiceMaximumInstanceCount)]",
+      "containerRegistrySku": "[steps('containerRegistryConfig').containerRegistrySku]",
+      "postgresqlAdministratorLogin": "[steps('postgresqlConfig').postgresqlAdministratorLogin]",
+      "postgresqlAdministratorPassword": "[steps('postgresqlConfig').postgresqlAdministratorPassword]",
       "storageAccountPrefix": "[steps('storageConfig').storageAccountPrefix]",
       "storageSku": "[steps('storageConfig').storageSku]",
-      "accessTier": "[steps('storageConfig').accessTier]",
       "allowSharedKeyAccess": "[steps('storageConfig').allowSharedKeyAccess]"
     }
   }

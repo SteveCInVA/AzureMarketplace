@@ -19,7 +19,8 @@ az bicep build --file ./src/mainTemplate.bicep --outfile ./package/mainTemplate.
 if ($LASTEXITCODE -ne 0) { throw "Bicep build failed." }
 
 if (-not $SkipTests) {
-    Write-Host "2/3 Running arm-ttk against package/" -ForegroundColor Cyan
+  Write-Host "2/3 Running package contract checks and arm-ttk against package/" -ForegroundColor Cyan
+  & (Join-Path $root "tests/validate-package.ps1")
     if (-not $ArmTtkPath) { throw "Set -ArmTtkPath or the ARM_TTK_PATH environment variable to the arm-ttk folder (the one containing arm-ttk.psd1), or use -SkipTests." }
     Import-Module (Join-Path $ArmTtkPath "arm-ttk.psd1") -Force
     $results = Test-AzTemplate -TemplatePath ./package

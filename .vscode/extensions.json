@@ -3,6 +3,7 @@
     "ms-azuretools.vscode-bicep",
     "msazurermtools.azurerm-vscode-tools",
     "ms-vscode.powershell",
-    "ms-vscode.azurecli"
+    "ms-vscode.azurecli",
+    "ms-ossdata.vscode-pgsql"
   ]
 }

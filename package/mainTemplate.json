@@ -5,9 +5,9 @@
     "_generator": {
       "name": "bicep",
       "version": "0.39.26.7824",
-      "templateHash": "6251410410797806245"
+      "templateHash": "4006800300583091585"
     },
-    "description": "Deploys StorageV2, Azure Container Registry, PostgreSQL Flexible Server, Key Vault, and AKS Automatic for an Azure Marketplace private plan."
+    "description": "Deploys StorageV2, Azure Container Registry, PostgreSQL Flexible Server, Key Vault, and Linux App Service for an Azure Marketplace private plan."
   },
   "parameters": {
     "location": {
@@ -19,8 +19,8 @@
     },
     "storageAccountPrefix": {
       "type": "string",
-      "defaultValue": "stmkt",
-      "minLength": 3,
+      "defaultValue": "st",
+      "minLength": 2,
       "maxLength": 11,
       "metadata": {
         "description": "Lowercase letters and numbers only. A unique suffix is appended to form a globally unique name."
@@ -59,11 +59,11 @@
     },
     "solutionPrefix": {
       "type": "string",
-      "defaultValue": "mkt",
+      "defaultValue": "pgsql",
       "minLength": 3,
       "maxLength": 10,
       "metadata": {
-        "description": "Lowercase letters and numbers, starting with a letter. Used to name the registry, PostgreSQL server, vault, and AKS cluster."
+        "description": "Lowercase letters and numbers, starting with a letter. Used to name the registry, PostgreSQL server, vault, and web app."
       }
     },
     "containerRegistrySku": {
@@ -78,9 +78,49 @@
         "description": "Container Registry pricing tier."
       }
     },
+    "appServiceSku": {
+      "type": "string",
+      "defaultValue": "S1",
+      "allowedValues": [
+        "S1",
+        "S2",
+        "S3",
+        "P1v3",
+        "P2v3",
+        "P3v3"
+      ],
+      "metadata": {
+        "description": "Linux App Service plan size. Confirm regional availability before deployment."
+      }
+    },
+    "appServiceAutoscaleEnabled": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Enable CPU-based autoscaling of the App Service plan. When disabled, initial capacity is the minimum instance count."
+      }
+    },
+    "appServiceMinimumInstanceCount": {
+      "type": "int",
+      "defaultValue": 1,
+      "minValue": 1,
+      "maxValue": 30,
+      "metadata": {
+        "description": "Minimum and default plan instances; must not exceed the maximum. Standard supports up to 10 instances."
+      }
+    },
+    "appServiceMaximumInstanceCount": {
+      "type": "int",
+      "defaultValue": 3,
+      "minValue": 1,
+      "maxValue": 30,
+      "metadata": {
+        "description": "Maximum plan instances; must be at least the minimum. Standard supports up to 10; Premium v3 up to 30."
+      }
+    },
     "postgresqlAdministratorLogin": {
       "type": "string",
-      "defaultValue": "mktadmin",
+      "defaultValue": "dladmin",
       "minLength": 1,
       "maxLength": 63,
       "metadata": {
@@ -383,7 +423,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.39.26.7824",
-              "templateHash": "5756345421661583018"
+              "templateHash": "13800229278169101593"
             }
           },
           "parameters": {
@@ -452,6 +492,30 @@
                   "mode": "Disabled"
                 }
               }
+            },
+            {
+              "type": "Microsoft.DBforPostgreSQL/flexibleServers/configurations",
+              "apiVersion": "2025-08-01",
+              "name": "[format('{0}/{1}', parameters('name'), 'azure.extensions')]",
+              "properties": {
+                "value": "vector",
+                "source": "user-override"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', parameters('name'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.DBforPostgreSQL/flexibleServers/databases",
+              "apiVersion": "2025-08-01",
+              "name": "[format('{0}/{1}', parameters('name'), 'deeplynx')]",
+              "properties": {
+                "charset": "UTF8",
+                "collation": "en_US.utf8"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.DBforPostgreSQL/flexibleServers', parameters('name'))]"
+              ]
             }
           ],
           "outputs": {
@@ -556,7 +620,7 @@
     {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
-      "name": "aks",
+      "name": "appService",
       "properties": {
         "expressionEvaluationOptions": {
           "scope": "inner"
@@ -567,10 +631,22 @@
             "value": "[parameters('location')]"
           },
           "name": {
-            "value": "[format('{0}-aks-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id))]"
+            "value": "[format('{0}-app-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id))]"
           },
           "containerRegistryName": {
             "value": "[reference(resourceId('Microsoft.Resources/deployments', 'containerRegistry'), '2025-04-01').outputs.name.value]"
+          },
+          "sku": {
+            "value": "[parameters('appServiceSku')]"
+          },
+          "autoscaleEnabled": {
+            "value": "[parameters('appServiceAutoscaleEnabled')]"
+          },
+          "minimumInstanceCount": {
+            "value": "[parameters('appServiceMinimumInstanceCount')]"
+          },
+          "maximumInstanceCount": {
+            "value": "[parameters('appServiceMaximumInstanceCount')]"
           },
           "tags": {
             "value": "[parameters('tags')]"
@@ -583,26 +659,66 @@
             "_generator": {
               "name": "bicep",
               "version": "0.39.26.7824",
-              "templateHash": "13601322186510348833"
+              "templateHash": "9449818777369970093"
             }
           },
           "parameters": {
             "location": {
               "type": "string",
               "metadata": {
-                "description": "Azure region for the AKS Automatic cluster."
+                "description": "Azure region for the Linux App Service plan and apps."
               }
             },
             "name": {
               "type": "string",
               "metadata": {
-                "description": "AKS cluster name and DNS prefix."
+                "description": "Production web app name. The plan and staging slot derive their names from it."
               }
             },
             "containerRegistryName": {
               "type": "string",
               "metadata": {
-                "description": "Name of the solution registry from which AKS can pull images."
+                "description": "Name of the solution registry from which production and staging can pull images."
+              }
+            },
+            "sku": {
+              "type": "string",
+              "defaultValue": "S1",
+              "allowedValues": [
+                "S1",
+                "S2",
+                "S3",
+                "P1v3",
+                "P2v3",
+                "P3v3"
+              ],
+              "metadata": {
+                "description": "App Service plan size; all supported sizes provide slots and rule-based autoscaling."
+              }
+            },
+            "autoscaleEnabled": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Enable CPU-based autoscaling of the shared App Service plan."
+              }
+            },
+            "minimumInstanceCount": {
+              "type": "int",
+              "defaultValue": 1,
+              "minValue": 1,
+              "maxValue": 30,
+              "metadata": {
+                "description": "Minimum and default plan instance count. Must not exceed maximumInstanceCount."
+              }
+            },
+            "maximumInstanceCount": {
+              "type": "int",
+              "defaultValue": 3,
+              "minValue": 1,
+              "maxValue": 30,
+              "metadata": {
+                "description": "Maximum plan instance count. Standard supports up to 10; Premium v3 supports up to 30."
               }
             },
             "tags": {
@@ -614,75 +730,229 @@
             }
           },
           "variables": {
+            "planName": "[format('{0}-plan', parameters('name'))]",
+            "siteConfig": {
+              "alwaysOn": true,
+              "acrUseManagedIdentityCreds": true,
+              "minTlsVersion": "1.2",
+              "scmMinTlsVersion": "1.2",
+              "ftpsState": "Disabled"
+            },
             "acrPullRoleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]"
           },
           "resources": [
             {
-              "type": "Microsoft.ContainerService/managedClusters",
-              "apiVersion": "2026-02-01",
+              "type": "Microsoft.Web/serverfarms",
+              "apiVersion": "2025-03-01",
+              "name": "[variables('planName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "linux",
+              "sku": {
+                "name": "[parameters('sku')]",
+                "tier": "[if(startsWith(parameters('sku'), 'P'), 'PremiumV3', 'Standard')]",
+                "capacity": "[parameters('minimumInstanceCount')]"
+              },
+              "properties": {
+                "reserved": true
+              }
+            },
+            {
+              "type": "Microsoft.Web/sites",
+              "apiVersion": "2025-03-01",
               "name": "[parameters('name')]",
               "location": "[parameters('location')]",
               "tags": "[parameters('tags')]",
-              "sku": {
-                "name": "Automatic",
-                "tier": "Standard"
-              },
+              "kind": "app,linux,container",
               "identity": {
                 "type": "SystemAssigned"
               },
               "properties": {
-                "dnsPrefix": "[parameters('name')]",
-                "enableRBAC": true,
-                "disableLocalAccounts": true,
-                "aadProfile": {
-                  "managed": true,
-                  "enableAzureRBAC": true,
-                  "tenantID": "[subscription().tenantId]"
-                },
-                "apiServerAccessProfile": {
-                  "enablePrivateCluster": false
-                },
-                "oidcIssuerProfile": {
-                  "enabled": true
-                },
-                "securityProfile": {
-                  "workloadIdentity": {
-                    "enabled": true
-                  }
-                }
-              }
+                "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
+                "httpsOnly": true,
+                "publicNetworkAccess": "Enabled",
+                "siteConfig": "[variables('siteConfig')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Web/sites/slots",
+              "apiVersion": "2025-03-01",
+              "name": "[format('{0}/{1}', parameters('name'), 'staging')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "app,linux,container",
+              "identity": {
+                "type": "SystemAssigned"
+              },
+              "properties": {
+                "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
+                "httpsOnly": true,
+                "publicNetworkAccess": "Enabled",
+                "siteConfig": "[variables('siteConfig')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/sites', parameters('name'))]",
+                "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+              "apiVersion": "2025-03-01",
+              "name": "[format('{0}/{1}', parameters('name'), 'ftp')]",
+              "properties": {
+                "allow": false
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/sites', parameters('name'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+              "apiVersion": "2025-03-01",
+              "name": "[format('{0}/{1}', parameters('name'), 'scm')]",
+              "properties": {
+                "allow": false
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/sites', parameters('name'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies",
+              "apiVersion": "2025-03-01",
+              "name": "[format('{0}/{1}/{2}', parameters('name'), 'staging', 'ftp')]",
+              "properties": {
+                "allow": false
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies",
+              "apiVersion": "2025-03-01",
+              "name": "[format('{0}/{1}/{2}', parameters('name'), 'staging', 'scm')]",
+              "properties": {
+                "allow": false
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging')]"
+              ]
             },
             {
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
               "scope": "[format('Microsoft.ContainerRegistry/registries/{0}', parameters('containerRegistryName'))]",
-              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('containerRegistryName')), resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), variables('acrPullRoleDefinitionId'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('containerRegistryName')), resourceId('Microsoft.Web/sites', parameters('name')), variables('acrPullRoleDefinitionId'))]",
               "properties": {
                 "roleDefinitionId": "[variables('acrPullRoleDefinitionId')]",
-                "principalId": "[reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2026-02-01').identityProfile.kubeletidentity.objectId]",
+                "principalId": "[reference(resourceId('Microsoft.Web/sites', parameters('name')), '2025-03-01', 'full').identity.principalId]",
                 "principalType": "ServicePrincipal"
               },
               "dependsOn": [
-                "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
+                "[resourceId('Microsoft.Web/sites', parameters('name'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[format('Microsoft.ContainerRegistry/registries/{0}', parameters('containerRegistryName'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('containerRegistryName')), resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging'), variables('acrPullRoleDefinitionId'))]",
+              "properties": {
+                "roleDefinitionId": "[variables('acrPullRoleDefinitionId')]",
+                "principalId": "[reference(resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging'), '2025-03-01', 'full').identity.principalId]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Insights/autoscalesettings",
+              "apiVersion": "2022-10-01",
+              "name": "[format('{0}-autoscale', parameters('name'))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "enabled": "[parameters('autoscaleEnabled')]",
+                "targetResourceUri": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
+                "profiles": [
+                  {
+                    "copy": [
+                      {
+                        "name": "rules",
+                        "count": "[length(createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M')))]",
+                        "input": {
+                          "metricTrigger": {
+                            "metricName": "CpuPercentage",
+                            "metricNamespace": "Microsoft.Web/serverfarms",
+                            "metricResourceUri": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
+                            "timeGrain": "PT1M",
+                            "statistic": "Average",
+                            "timeWindow": "[createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M'))[copyIndex('rules')].timeWindow]",
+                            "timeAggregation": "Average",
+                            "operator": "[createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M'))[copyIndex('rules')].operator]",
+                            "threshold": "[createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M'))[copyIndex('rules')].threshold]",
+                            "dividePerInstance": false
+                          },
+                          "scaleAction": {
+                            "direction": "[createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M'))[copyIndex('rules')].direction]",
+                            "type": "ChangeCount",
+                            "value": "1",
+                            "cooldown": "PT5M"
+                          }
+                        }
+                      }
+                    ],
+                    "name": "cpu",
+                    "capacity": {
+                      "minimum": "[string(parameters('minimumInstanceCount'))]",
+                      "default": "[string(parameters('minimumInstanceCount'))]",
+                      "maximum": "[string(parameters('maximumInstanceCount'))]"
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]"
               ]
             }
           ],
           "outputs": {
+            "planId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]"
+            },
+            "planName": {
+              "type": "string",
+              "value": "[variables('planName')]"
+            },
             "id": {
               "type": "string",
-              "value": "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
+              "value": "[resourceId('Microsoft.Web/sites', parameters('name'))]"
             },
             "name": {
               "type": "string",
               "value": "[parameters('name')]"
             },
-            "fqdn": {
+            "url": {
               "type": "string",
-              "value": "[reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2026-02-01').fqdn]"
+              "value": "[uri(format('https://{0}', reference(resourceId('Microsoft.Web/sites', parameters('name')), '2025-03-01').defaultHostName), '/')]"
             },
-            "kubeletIdentityObjectId": {
+            "stagingId": {
               "type": "string",
-              "value": "[reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2026-02-01').identityProfile.kubeletidentity.objectId]"
+              "value": "[resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging')]"
+            },
+            "stagingName": {
+              "type": "string",
+              "value": "staging"
+            },
+            "stagingUrl": {
+              "type": "string",
+              "value": "[uri(format('https://{0}', reference(resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging'), '2025-03-01').defaultHostName), '/')]"
             }
           }
         }
@@ -693,17 +963,37 @@
     }
   ],
   "outputs": {
-    "aksClusterId": {
+    "appServicePlanId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aks'), '2025-04-01').outputs.id.value]"
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.planId.value]"
     },
-    "aksClusterName": {
+    "appServicePlanName": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aks'), '2025-04-01').outputs.name.value]"
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.planName.value]"
     },
-    "aksClusterFqdn": {
+    "webAppId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aks'), '2025-04-01').outputs.fqdn.value]"
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.id.value]"
+    },
+    "webAppName": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.name.value]"
+    },
+    "webAppUrl": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.url.value]"
+    },
+    "stagingSlotId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.stagingId.value]"
+    },
+    "stagingSlotName": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.stagingName.value]"
+    },
+    "stagingSlotUrl": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.stagingUrl.value]"
     },
     "storageAccountName": {
       "type": "string",
