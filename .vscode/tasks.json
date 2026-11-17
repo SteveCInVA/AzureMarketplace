@@ -15,9 +15,27 @@
       "problemMatcher": []
     },
     {
-      "label": "Azure: test deployment",
+      "label": "Azure: Public Deployment -WhatIf",
       "type": "shell",
-      "command": "pwsh -NoProfile -File ./scripts/deploy-test.ps1 -ResourceGroup ${input:resourceGroup} -Location ${input:location}",
+      "command": "pwsh -NoProfile -File ./scripts/deploy-test.ps1 -ResourceGroup ${input:resourceGroup} -Location ${input:location} -ParametersPath ./tests/mainTemplate.parameters.json -WhatIf",
+      "problemMatcher": []
+    },
+    {
+      "label": "Azure: Private Deployment -WhatIf",
+      "type": "shell",
+      "command": "pwsh -NoProfile -File ./scripts/deploy-test.ps1 -ResourceGroup ${input:resourceGroup} -Location ${input:location} -ParametersPath ./tests/privateNetworking.parameters.json -WhatIf",
+      "problemMatcher": []
+    },
+    {
+      "label": "Azure: Public Deployment",
+      "type": "shell",
+      "command": "pwsh -NoProfile -File ./scripts/deploy-test.ps1 -ResourceGroup ${input:resourceGroup} -Location ${input:location} -ParametersPath ./tests/mainTemplate.parameters.json",
+      "problemMatcher": []
+    },
+    {
+      "label": "Azure: Private Deployment",
+      "type": "shell",
+      "command": "pwsh -NoProfile -File ./scripts/deploy-test.ps1 -ResourceGroup ${input:resourceGroup} -Location ${input:location} -ParametersPath ./tests/privateNetworking.parameters.json",
       "problemMatcher": []
     }
   ],
