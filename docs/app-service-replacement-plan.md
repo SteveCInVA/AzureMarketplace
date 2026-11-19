@@ -21,7 +21,7 @@ Azure deployments, what-if, migrations, and changes to existing resources remain
 The following implementation details were approved.
 
 1. Replace `src/modules/aks.bicep` with an App Service module containing a Linux App Service plan, web app, and a `staging` deployment slot. Update `src/mainTemplate.bicep` to use it.
-2. Default to Standard S1. Offer S1, S2, S3, P1v3, P2v3, and P3v3 in the Marketplace UI. Standard supports deployment slots and rule-based autoscaling. Confirm API versions and regional SKU availability before any eventual Azure deployment.
+2. Default to Standard S1. Offer S1, S2, S3, P1V3, P2V3, and P3V3 in the Marketplace UI. Standard supports deployment slots and rule-based autoscaling. Confirm API versions and regional SKU availability before any eventual Azure deployment.
 3. Add configurable Azure Monitor autoscaling with an initial minimum/default of one instance and maximum of three instances. Propose scale-out above 70% CPU and scale-in below 30%, with stabilization windows and cooldowns. Finalize measurement windows during implementation and document them.
 4. Configure managed identities and registry-scoped `AcrPull` access for production and staging. Enable managed-identity image-pull authentication without registry credentials.
 5. Require HTTPS and TLS 1.2 or newer. Disable basic publishing authentication for production and staging.

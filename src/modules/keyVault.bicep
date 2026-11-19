@@ -4,6 +4,9 @@ param location string
 @description('Globally unique vault name.')
 param name string
 
+@description('Disable public network access when private endpoints are provisioned.')
+param enablePrivateNetworking bool = false
+
 @description('Resource tags.')
 param tags object = {}
 
@@ -18,10 +21,8 @@ resource vault 'Microsoft.KeyVault/vaults@2025-05-01' = {
       name: 'standard'
     }
     enableRbacAuthorization: true
-    enableSoftDelete: true
     softDeleteRetentionInDays: 90
-    enablePurgeProtection: true
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: enablePrivateNetworking ? 'Disabled' : 'Enabled'
     accessPolicies: []
   }
 }

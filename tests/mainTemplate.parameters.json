@@ -2,17 +2,19 @@
   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
   "contentVersion": "1.0.0.0",
   "parameters": {
-    "solutionPrefix": { "value": "deeplynx" },
+    "aksObservabilityTier": { "value": "Logs" },
+    "aksSystemNodeVmSize": { "value": "Standard_D4as_v5" },
+    "aksUserNodeVmSize": { "value": "Standard_D4as_v5" },
+    "aksMinimumNodeCount": { "value": 1 },
+    "aksMaximumNodeCount": { "value": 3 },
+
+    "enablePrivateNetworking": { "value": false },
+    "vnetAddressPrefix": { "value": "10.0.0.0/22" },
     "containerRegistrySku": { "value": "Basic" },
-    "appServiceSku": { "value": "P0v4" },
-    "appServiceAutoscaleEnabled": { "value": true },
-    "appServiceMinimumInstanceCount": { "value": 1 },
-    "appServiceMaximumInstanceCount": { "value": 3 },
+
     "postgresqlAdministratorLogin": { "value": "dladmin" },
-    "storageAccountPrefix": { "value": "stmkt" },
     "storageSku": { "value": "Standard_LRS" },
-    "accessTier": { "value": "Hot" },
-    "allowSharedKeyAccess": { "value": false },
+    "allowSharedKeyAccess": { "value": true },
     "tags": { "value": { "environment": "test", "solution": "marketplace-sample" } }
   }
 }

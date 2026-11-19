@@ -4,10 +4,10 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.39.26.7824",
-      "templateHash": "4006800300583091585"
+      "version": "0.49.2.45890",
+      "templateHash": "15601042007309171928"
     },
-    "description": "Deploys StorageV2, Azure Container Registry, PostgreSQL Flexible Server, Key Vault, and Linux App Service for an Azure Marketplace private plan."
+    "description": "Deploys StorageV2, Azure Container Registry, PostgreSQL Flexible Server, Key Vault, AKS, and optional monitoring for an Azure Marketplace private plan."
   },
   "parameters": {
     "location": {
@@ -63,7 +63,7 @@
       "minLength": 3,
       "maxLength": 10,
       "metadata": {
-        "description": "Lowercase letters and numbers, starting with a letter. Used to name the registry, PostgreSQL server, vault, and web app."
+        "description": "Lowercase letters and numbers, starting with a letter. Used to name the registry, PostgreSQL server, vault, and AKS cluster."
       }
     },
     "containerRegistrySku": {
@@ -78,44 +78,62 @@
         "description": "Container Registry pricing tier."
       }
     },
-    "appServiceSku": {
-      "type": "string",
-      "defaultValue": "S1",
-      "allowedValues": [
-        "S1",
-        "S2",
-        "S3",
-        "P1v3",
-        "P2v3",
-        "P3v3"
-      ],
-      "metadata": {
-        "description": "Linux App Service plan size. Confirm regional availability before deployment."
-      }
-    },
-    "appServiceAutoscaleEnabled": {
+    "enablePrivateNetworking": {
       "type": "bool",
-      "defaultValue": true,
+      "defaultValue": false,
       "metadata": {
-        "description": "Enable CPU-based autoscaling of the App Service plan. When disabled, initial capacity is the minimum instance count."
+        "description": "Enable private-only service access for a fresh deployment. Requires private client connectivity and DNS; adds Premium ACR and private endpoint/DNS charges."
       }
     },
-    "appServiceMinimumInstanceCount": {
+    "vnetAddressPrefix": {
+      "type": "string",
+      "defaultValue": "10.0.0.0/22",
+      "metadata": {
+        "description": "Private-mode VNet: canonical network-aligned RFC1918 IPv4 CIDR, /8 through /22. Must not overlap connected networks. Ignored in public mode."
+      }
+    },
+    "aksSystemNodeVmSize": {
+      "type": "string",
+      "defaultValue": "Standard_D4as_v5",
+      "metadata": {
+        "description": "AKS Standard system node VM size. Used only in Azure Government; confirm regional availability before deployment."
+      }
+    },
+    "aksUserNodeVmSize": {
+      "type": "string",
+      "defaultValue": "Standard_D4as_v5",
+      "metadata": {
+        "description": "AKS Standard user node VM size. Used only in Azure Government; confirm regional availability before deployment."
+      }
+    },
+    "aksMinimumNodeCount": {
       "type": "int",
       "defaultValue": 1,
       "minValue": 1,
-      "maxValue": 30,
+      "maxValue": 10,
       "metadata": {
-        "description": "Minimum and default plan instances; must not exceed the maximum. Standard supports up to 10 instances."
+        "description": "Minimum and initial AKS Standard node count. Must not exceed the maximum. Used only in Azure Government."
       }
     },
-    "appServiceMaximumInstanceCount": {
+    "aksMaximumNodeCount": {
       "type": "int",
       "defaultValue": 3,
       "minValue": 1,
-      "maxValue": 30,
+      "maxValue": 10,
       "metadata": {
-        "description": "Maximum plan instances; must be at least the minimum. Standard supports up to 10; Premium v3 up to 30."
+        "description": "Maximum AKS Standard node count. Used only in Azure Government."
+      }
+    },
+    "aksObservabilityTier": {
+      "type": "string",
+      "defaultValue": "Logs",
+      "allowedValues": [
+        "None",
+        "Logs",
+        "Full"
+      ],
+      "metadata": {
+        "description": "AKS observability tier. Logs provisions Container Insights and control-plane logs; Full also provisions managed Prometheus and Managed Grafana."
       }
     },
     "postgresqlAdministratorLogin": {
@@ -144,9 +162,347 @@
     }
   },
   "variables": {
-    "storageAccountName": "[take(toLower(format('{0}{1}', parameters('storageAccountPrefix'), uniqueString(resourceGroup().id))), 24)]"
+    "storageAccountName": "[take(toLower(format('{0}{1}{2}', parameters('solutionPrefix'), parameters('storageAccountPrefix'), uniqueString(resourceGroup().id))), 24)]",
+    "containerRegistryName": "[take(format('{0}acr{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id)), 50)]",
+    "postgresqlName": "[take(format('{0}-pg-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id)), 63)]",
+    "keyVaultName": "[take(format('{0}-kv-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id)), 24)]",
+    "aksClusterName": "[take(format('{0}-aks-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id)), 63)]",
+    "observabilityNamePrefix": "[take(format('{0}-aks-mon-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id)), 43)]",
+    "effectiveContainerRegistrySku": "[if(parameters('enablePrivateNetworking'), 'Premium', parameters('containerRegistrySku'))]",
+    "privateCidr": "[if(parameters('enablePrivateNetworking'), parseCidr(parameters('vnetAddressPrefix')), createObject('network', '', 'cidr', 0))]",
+    "isPrivate172": "[if(startsWith(variables('privateCidr').network, '172.'), and(and(greaterOrEquals(variables('privateCidr').cidr, 12), greaterOrEquals(int(split(variables('privateCidr').network, '.')[1]), 16)), lessOrEquals(int(split(variables('privateCidr').network, '.')[1]), 31)), false())]",
+    "isRfc1918": "[or(or(startsWith(variables('privateCidr').network, '10.'), variables('isPrivate172')), and(startsWith(variables('privateCidr').network, '192.168.'), greaterOrEquals(variables('privateCidr').cidr, 16)))]",
+    "addressPrefixIsValid": "[if(parameters('enablePrivateNetworking'), and(and(and(equals(parameters('vnetAddressPrefix'), format('{0}/{1}', variables('privateCidr').network, variables('privateCidr').cidr)), greaterOrEquals(variables('privateCidr').cidr, 8)), lessOrEquals(variables('privateCidr').cidr, 22)), variables('isRfc1918')), true())]",
+    "usesAksAutomatic": "[equals(environment().name, 'AzureCloud')]"
   },
   "resources": [
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "pid-42712e66-a7a9-4750-9722-beed5e9cc104-partnercenter",
+      "properties": {
+        "mode": "Incremental",
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "resources": []
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "configurationValidation",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "nodeCountValidation": "[if(greaterOrEquals(parameters('aksMaximumNodeCount'), parameters('aksMinimumNodeCount')), createObject('value', 1), createObject('value', 0))]",
+          "supportedCloudValidation": "[if(contains(createArray('AzureCloud', 'AzureUSGovernment'), environment().name), createObject('value', 1), createObject('value', 0))]"
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "8605550370980391237"
+            }
+          },
+          "parameters": {
+            "nodeCountValidation": {
+              "type": "int",
+              "minValue": 1,
+              "maxValue": 2147483647,
+              "metadata": {
+                "description": "Positive when AKS Standard node-count parameters form a valid range."
+              }
+            },
+            "supportedCloudValidation": {
+              "type": "int",
+              "minValue": 1,
+              "maxValue": 2147483647,
+              "metadata": {
+                "description": "Positive for AzureCloud or AzureUSGovernment."
+              }
+            }
+          },
+          "resources": [],
+          "outputs": {
+            "configurationValidated": {
+              "type": "bool",
+              "value": "[and(greater(parameters('nodeCountValidation'), 0), greater(parameters('supportedCloudValidation'), 0))]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "condition": "[parameters('enablePrivateNetworking')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "privateNetworking",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "name": {
+            "value": "[format('{0}-vnet-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id))]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "vnetAddressPrefix": "[if(parameters('enablePrivateNetworking'), createObject('value', parameters('vnetAddressPrefix')), createObject('value', '10.0.0.0/22'))]",
+          "addressPrefixValidation": "[if(variables('addressPrefixIsValid'), createObject('value', 1), createObject('value', 0))]",
+          "supportedCloudValidation": "[if(contains(createArray('AzureCloud', 'AzureUSGovernment'), environment().name), createObject('value', 1), createObject('value', 0))]",
+          "cloudName": {
+            "value": "[environment().name]"
+          },
+          "clusterIdentityName": {
+            "value": "[format('{0}-aks-identity-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id))]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "350101421513448090"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Azure region shared by the AKS cluster and its supporting network resources."
+              }
+            },
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "Solution VNet name."
+              }
+            },
+            "vnetAddressPrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Canonical RFC1918 IPv4 CIDR, /8 through /22, validated by the root template."
+              }
+            },
+            "addressPrefixValidation": {
+              "type": "int",
+              "minValue": 1,
+              "maxValue": 2147483647,
+              "metadata": {
+                "description": "Positive validation sentinel: the root passes 1 for a canonical, aligned RFC1918 IPv4 CIDR (/8 through /22), or 0 to reject it."
+              }
+            },
+            "supportedCloudValidation": {
+              "type": "int",
+              "minValue": 1,
+              "maxValue": 2147483647,
+              "metadata": {
+                "description": "Positive validation sentinel: the root passes 1 for AzureCloud or AzureUSGovernment, or 0 to reject other clouds."
+              }
+            },
+            "cloudName": {
+              "type": "string",
+              "metadata": {
+                "description": "Cloud name used to select the explicitly supported private DNS mapping."
+              }
+            },
+            "clusterIdentityName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the identity AKS uses to manage a custom VNet."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Resource tags."
+              }
+            }
+          },
+          "variables": {
+            "cloudZones": {
+              "AzureCloud": [
+                "[format('privatelink.blob.{0}', environment().suffixes.storage)]",
+                "privatelink.azurecr.io",
+                "privatelink.postgres.database.azure.com",
+                "privatelink.vaultcore.azure.net"
+              ],
+              "AzureUSGovernment": [
+                "[format('privatelink.blob.{0}', environment().suffixes.storage)]",
+                "privatelink.azurecr.us",
+                "privatelink.postgres.database.usgovcloudapi.net",
+                "privatelink.vaultcore.usgovcloudapi.net"
+              ]
+            },
+            "networkContributorRoleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4d97b98b-1d4f-4787-a291-c67834d212e7')]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2024-11-30",
+              "name": "[parameters('clusterIdentityName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]"
+            },
+            {
+              "type": "Microsoft.Network/virtualNetworks",
+              "apiVersion": "2025-01-01",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "addressSpace": {
+                  "addressPrefixes": [
+                    "[parameters('vnetAddressPrefix')]"
+                  ]
+                },
+                "subnets": [
+                  {
+                    "name": "aks-api-server",
+                    "properties": {
+                      "addressPrefix": "[cidrSubnet(parameters('vnetAddressPrefix'), 28, 0)]",
+                      "delegations": [
+                        {
+                          "name": "aks-api-server",
+                          "properties": {
+                            "serviceName": "Microsoft.ContainerService/managedClusters"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "name": "aks-system-nodes",
+                    "properties": {
+                      "addressPrefix": "[cidrSubnet(parameters('vnetAddressPrefix'), 24, 1)]"
+                    }
+                  },
+                  {
+                    "name": "aks-user-nodes",
+                    "properties": {
+                      "addressPrefix": "[cidrSubnet(parameters('vnetAddressPrefix'), 24, 2)]"
+                    }
+                  },
+                  {
+                    "name": "private-endpoints",
+                    "properties": {
+                      "addressPrefix": "[cidrSubnet(parameters('vnetAddressPrefix'), 24, 3)]",
+                      "privateEndpointNetworkPolicies": "Disabled"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Network/virtualNetworks', parameters('name'))]",
+              "name": "[guid(resourceId('Microsoft.Network/virtualNetworks', parameters('name')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('clusterIdentityName')), variables('networkContributorRoleDefinitionId'))]",
+              "properties": {
+                "roleDefinitionId": "[variables('networkContributorRoleDefinitionId')]",
+                "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('clusterIdentityName')), '2024-11-30').principalId]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('clusterIdentityName'))]",
+                "[resourceId('Microsoft.Network/virtualNetworks', parameters('name'))]"
+              ]
+            },
+            {
+              "copy": {
+                "name": "zones",
+                "count": "[length(variables('cloudZones')[parameters('cloudName')])]"
+              },
+              "type": "Microsoft.Network/privateDnsZones",
+              "apiVersion": "2024-06-01",
+              "name": "[variables('cloudZones')[parameters('cloudName')][copyIndex()]]",
+              "location": "global",
+              "tags": "[parameters('tags')]"
+            },
+            {
+              "copy": {
+                "name": "links",
+                "count": "[length(variables('cloudZones')[parameters('cloudName')])]"
+              },
+              "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+              "apiVersion": "2024-06-01",
+              "name": "[format('{0}/{1}', variables('cloudZones')[parameters('cloudName')][copyIndex()], parameters('name'))]",
+              "location": "global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "registrationEnabled": false,
+                "virtualNetwork": {
+                  "id": "[resourceId('Microsoft.Network/virtualNetworks', parameters('name'))]"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/virtualNetworks', parameters('name'))]",
+                "[resourceId('Microsoft.Network/privateDnsZones', variables('cloudZones')[parameters('cloudName')][copyIndex()])]"
+              ]
+            }
+          ],
+          "outputs": {
+            "vnetId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks', parameters('name'))]"
+            },
+            "apiServerSubnetId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('name'), 'aks-api-server')]"
+            },
+            "systemNodeSubnetId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('name'), 'aks-system-nodes')]"
+            },
+            "userNodeSubnetId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('name'), 'aks-user-nodes')]"
+            },
+            "privateEndpointSubnetId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks/subnets', parameters('name'), 'private-endpoints')]"
+            },
+            "clusterIdentityId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('clusterIdentityName'))]"
+            },
+            "clusterIdentityPrincipalId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('clusterIdentityName')), '2024-11-30').principalId]"
+            },
+            "dnsZoneIds": {
+              "type": "object",
+              "value": {
+                "blob": "[resourceId('Microsoft.Network/privateDnsZones', variables('cloudZones')[parameters('cloudName')][0])]",
+                "registry": "[resourceId('Microsoft.Network/privateDnsZones', variables('cloudZones')[parameters('cloudName')][1])]",
+                "postgresql": "[resourceId('Microsoft.Network/privateDnsZones', variables('cloudZones')[parameters('cloudName')][2])]",
+                "vault": "[resourceId('Microsoft.Network/privateDnsZones', variables('cloudZones')[parameters('cloudName')][3])]"
+              }
+            },
+            "configurationValidated": {
+              "type": "bool",
+              "value": "[and(greater(parameters('addressPrefixValidation'), 0), greater(parameters('supportedCloudValidation'), 0))]"
+            }
+          }
+        }
+      }
+    },
     {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
@@ -174,6 +530,9 @@
           },
           "allowSharedKeyAccess": {
             "value": "[parameters('allowSharedKeyAccess')]"
+          },
+          "enablePrivateNetworking": {
+            "value": "[parameters('enablePrivateNetworking')]"
           }
         },
         "template": {
@@ -182,8 +541,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.39.26.7824",
-              "templateHash": "11956277516670206320"
+              "version": "0.49.2.45890",
+              "templateHash": "9807092697467704469"
             }
           },
           "parameters": {
@@ -230,6 +589,13 @@
                 "description": "Allow Shared Key (account key) authorization. Keep false to require Microsoft Entra ID."
               }
             },
+            "enablePrivateNetworking": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Disable public network access when private endpoints are provisioned."
+              }
+            },
             "tags": {
               "type": "object",
               "defaultValue": {},
@@ -256,7 +622,7 @@
                 "allowBlobPublicAccess": false,
                 "allowSharedKeyAccess": "[parameters('allowSharedKeyAccess')]",
                 "defaultToOAuthAuthentication": true,
-                "publicNetworkAccess": "Enabled",
+                "publicNetworkAccess": "[if(parameters('enablePrivateNetworking'), 'Disabled', 'Enabled')]",
                 "encryption": {
                   "keySource": "Microsoft.Storage",
                   "requireInfrastructureEncryption": true,
@@ -305,10 +671,13 @@
             "value": "[parameters('location')]"
           },
           "name": {
-            "value": "[format('{0}acr{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id))]"
+            "value": "[variables('containerRegistryName')]"
           },
           "sku": {
-            "value": "[parameters('containerRegistrySku')]"
+            "value": "[variables('effectiveContainerRegistrySku')]"
+          },
+          "enablePrivateNetworking": {
+            "value": "[parameters('enablePrivateNetworking')]"
           },
           "tags": {
             "value": "[parameters('tags')]"
@@ -320,8 +689,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.39.26.7824",
-              "templateHash": "858526497850473488"
+              "version": "0.49.2.45890",
+              "templateHash": "3512679742509814536"
             }
           },
           "parameters": {
@@ -349,6 +718,13 @@
                 "description": "Container Registry pricing tier."
               }
             },
+            "enablePrivateNetworking": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Use Premium and disable public network access for Private Link."
+              }
+            },
             "tags": {
               "type": "object",
               "defaultValue": {},
@@ -365,11 +741,12 @@
               "location": "[parameters('location')]",
               "tags": "[parameters('tags')]",
               "sku": {
-                "name": "[parameters('sku')]"
+                "name": "[if(parameters('enablePrivateNetworking'), 'Premium', parameters('sku'))]"
               },
               "properties": {
                 "adminUserEnabled": false,
-                "publicNetworkAccess": "Enabled"
+                "publicNetworkAccess": "[if(parameters('enablePrivateNetworking'), 'Disabled', 'Enabled')]",
+                "networkRuleBypassOptions": "[if(parameters('enablePrivateNetworking'), 'None', 'AzureServices')]"
               }
             }
           ],
@@ -404,13 +781,16 @@
             "value": "[parameters('location')]"
           },
           "name": {
-            "value": "[format('{0}-pg-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id))]"
+            "value": "[variables('postgresqlName')]"
           },
           "administratorLogin": {
             "value": "[parameters('postgresqlAdministratorLogin')]"
           },
           "administratorPassword": {
             "value": "[parameters('postgresqlAdministratorPassword')]"
+          },
+          "enablePrivateNetworking": {
+            "value": "[parameters('enablePrivateNetworking')]"
           },
           "tags": {
             "value": "[parameters('tags')]"
@@ -422,8 +802,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.39.26.7824",
-              "templateHash": "13800229278169101593"
+              "version": "0.49.2.45890",
+              "templateHash": "16161769437496589010"
             }
           },
           "parameters": {
@@ -451,6 +831,13 @@
                 "description": "PostgreSQL administrator password."
               }
             },
+            "enablePrivateNetworking": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Disable public access, without VNet injection, for PostgreSQL Private Link."
+              }
+            },
             "tags": {
               "type": "object",
               "defaultValue": {},
@@ -467,11 +854,11 @@
               "location": "[parameters('location')]",
               "tags": "[parameters('tags')]",
               "sku": {
-                "name": "Standard_B1ms",
+                "name": "Standard_B2s",
                 "tier": "Burstable"
               },
               "properties": {
-                "version": "16",
+                "version": "18",
                 "administratorLogin": "[parameters('administratorLogin')]",
                 "administratorLoginPassword": "[parameters('administratorPassword')]",
                 "authConfig": {
@@ -486,7 +873,7 @@
                   "geoRedundantBackup": "Disabled"
                 },
                 "network": {
-                  "publicNetworkAccess": "Enabled"
+                  "publicNetworkAccess": "[if(parameters('enablePrivateNetworking'), 'Disabled', 'Enabled')]"
                 },
                 "highAvailability": {
                   "mode": "Disabled"
@@ -545,7 +932,10 @@
             "value": "[parameters('location')]"
           },
           "name": {
-            "value": "[format('{0}-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id))]"
+            "value": "[variables('keyVaultName')]"
+          },
+          "enablePrivateNetworking": {
+            "value": "[parameters('enablePrivateNetworking')]"
           },
           "tags": {
             "value": "[parameters('tags')]"
@@ -557,8 +947,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.39.26.7824",
-              "templateHash": "14663729733556923384"
+              "version": "0.49.2.45890",
+              "templateHash": "5586808549047803566"
             }
           },
           "parameters": {
@@ -572,6 +962,13 @@
               "type": "string",
               "metadata": {
                 "description": "Globally unique vault name."
+              }
+            },
+            "enablePrivateNetworking": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Disable public network access when private endpoints are provisioned."
               }
             },
             "tags": {
@@ -596,10 +993,8 @@
                   "name": "standard"
                 },
                 "enableRbacAuthorization": true,
-                "enableSoftDelete": true,
                 "softDeleteRetentionInDays": 90,
-                "enablePurgeProtection": true,
-                "publicNetworkAccess": "Enabled",
+                "publicNetworkAccess": "[if(parameters('enablePrivateNetworking'), 'Disabled', 'Enabled')]",
                 "accessPolicies": []
               }
             }
@@ -620,7 +1015,7 @@
     {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
-      "name": "appService",
+      "name": "aksObservability",
       "properties": {
         "expressionEvaluationOptions": {
           "scope": "inner"
@@ -630,23 +1025,11 @@
           "location": {
             "value": "[parameters('location')]"
           },
-          "name": {
-            "value": "[format('{0}-app-{1}', parameters('solutionPrefix'), uniqueString(resourceGroup().id))]"
+          "namePrefix": {
+            "value": "[variables('observabilityNamePrefix')]"
           },
-          "containerRegistryName": {
-            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'containerRegistry'), '2025-04-01').outputs.name.value]"
-          },
-          "sku": {
-            "value": "[parameters('appServiceSku')]"
-          },
-          "autoscaleEnabled": {
-            "value": "[parameters('appServiceAutoscaleEnabled')]"
-          },
-          "minimumInstanceCount": {
-            "value": "[parameters('appServiceMinimumInstanceCount')]"
-          },
-          "maximumInstanceCount": {
-            "value": "[parameters('appServiceMaximumInstanceCount')]"
+          "tier": {
+            "value": "[parameters('aksObservabilityTier')]"
           },
           "tags": {
             "value": "[parameters('tags')]"
@@ -658,67 +1041,33 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.39.26.7824",
-              "templateHash": "9449818777369970093"
+              "version": "0.49.2.45890",
+              "templateHash": "15777822042502877539"
             }
           },
           "parameters": {
             "location": {
               "type": "string",
               "metadata": {
-                "description": "Azure region for the Linux App Service plan and apps."
+                "description": "Azure region for AKS monitoring resources."
               }
             },
-            "name": {
+            "namePrefix": {
               "type": "string",
               "metadata": {
-                "description": "Production web app name. The plan and staging slot derive their names from it."
+                "description": "Name prefix for AKS monitoring resources."
               }
             },
-            "containerRegistryName": {
+            "tier": {
               "type": "string",
-              "metadata": {
-                "description": "Name of the solution registry from which production and staging can pull images."
-              }
-            },
-            "sku": {
-              "type": "string",
-              "defaultValue": "S1",
+              "defaultValue": "Logs",
               "allowedValues": [
-                "S1",
-                "S2",
-                "S3",
-                "P1v3",
-                "P2v3",
-                "P3v3"
+                "None",
+                "Logs",
+                "Full"
               ],
               "metadata": {
-                "description": "App Service plan size; all supported sizes provide slots and rule-based autoscaling."
-              }
-            },
-            "autoscaleEnabled": {
-              "type": "bool",
-              "defaultValue": true,
-              "metadata": {
-                "description": "Enable CPU-based autoscaling of the shared App Service plan."
-              }
-            },
-            "minimumInstanceCount": {
-              "type": "int",
-              "defaultValue": 1,
-              "minValue": 1,
-              "maxValue": 30,
-              "metadata": {
-                "description": "Minimum and default plan instance count. Must not exceed maximumInstanceCount."
-              }
-            },
-            "maximumInstanceCount": {
-              "type": "int",
-              "defaultValue": 3,
-              "minValue": 1,
-              "maxValue": 30,
-              "metadata": {
-                "description": "Maximum plan instance count. Standard supports up to 10; Premium v3 supports up to 30."
+                "description": "Observability tier: None, Logs, or Full."
               }
             },
             "tags": {
@@ -730,270 +1079,1006 @@
             }
           },
           "variables": {
-            "planName": "[format('{0}-plan', parameters('name'))]",
-            "siteConfig": {
-              "alwaysOn": true,
-              "acrUseManagedIdentityCreds": true,
-              "minTlsVersion": "1.2",
-              "scmMinTlsVersion": "1.2",
-              "ftpsState": "Disabled"
-            },
-            "acrPullRoleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]"
+            "enableLogs": "[not(equals(parameters('tier'), 'None'))]",
+            "enablePrometheus": "[equals(parameters('tier'), 'Full')]",
+            "grafanaNameSuffix": "[uniqueString(resourceGroup().id, parameters('namePrefix'))]",
+            "monitoringDataReaderRoleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b0d8363b-8ddd-447d-831f-62ca05bff136')]"
           },
           "resources": [
             {
-              "type": "Microsoft.Web/serverfarms",
-              "apiVersion": "2025-03-01",
-              "name": "[variables('planName')]",
+              "condition": "[variables('enableLogs')]",
+              "type": "Microsoft.OperationalInsights/workspaces",
+              "apiVersion": "2025-02-01",
+              "name": "[format('{0}-law', parameters('namePrefix'))]",
               "location": "[parameters('location')]",
               "tags": "[parameters('tags')]",
-              "kind": "linux",
-              "sku": {
-                "name": "[parameters('sku')]",
-                "tier": "[if(startsWith(parameters('sku'), 'P'), 'PremiumV3', 'Standard')]",
-                "capacity": "[parameters('minimumInstanceCount')]"
-              },
               "properties": {
-                "reserved": true
+                "sku": {
+                  "name": "PerGB2018"
+                },
+                "retentionInDays": 30,
+                "publicNetworkAccessForIngestion": "Enabled",
+                "publicNetworkAccessForQuery": "Enabled",
+                "features": {
+                  "disableLocalAuth": true,
+                  "enableLogAccessUsingOnlyResourcePermissions": true
+                }
               }
             },
             {
-              "type": "Microsoft.Web/sites",
-              "apiVersion": "2025-03-01",
-              "name": "[parameters('name')]",
+              "condition": "[variables('enablePrometheus')]",
+              "type": "Microsoft.Monitor/accounts",
+              "apiVersion": "2023-04-03",
+              "name": "[format('{0}-amw', parameters('namePrefix'))]",
               "location": "[parameters('location')]",
               "tags": "[parameters('tags')]",
-              "kind": "app,linux,container",
+              "properties": {
+                "publicNetworkAccess": "Enabled"
+              }
+            },
+            {
+              "condition": "[variables('enablePrometheus')]",
+              "type": "Microsoft.Dashboard/grafana",
+              "apiVersion": "2025-08-01",
+              "name": "[take(format('{0}-{1}', take(parameters('namePrefix'), 14), variables('grafanaNameSuffix')), 29)]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "sku": {
+                "name": "Standard"
+              },
               "identity": {
                 "type": "SystemAssigned"
               },
               "properties": {
-                "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
-                "httpsOnly": true,
                 "publicNetworkAccess": "Enabled",
-                "siteConfig": "[variables('siteConfig')]"
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]"
-              ]
-            },
-            {
-              "type": "Microsoft.Web/sites/slots",
-              "apiVersion": "2025-03-01",
-              "name": "[format('{0}/{1}', parameters('name'), 'staging')]",
-              "location": "[parameters('location')]",
-              "tags": "[parameters('tags')]",
-              "kind": "app,linux,container",
-              "identity": {
-                "type": "SystemAssigned"
-              },
-              "properties": {
-                "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
-                "httpsOnly": true,
-                "publicNetworkAccess": "Enabled",
-                "siteConfig": "[variables('siteConfig')]"
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.Web/sites', parameters('name'))]",
-                "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]"
-              ]
-            },
-            {
-              "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
-              "apiVersion": "2025-03-01",
-              "name": "[format('{0}/{1}', parameters('name'), 'ftp')]",
-              "properties": {
-                "allow": false
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.Web/sites', parameters('name'))]"
-              ]
-            },
-            {
-              "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
-              "apiVersion": "2025-03-01",
-              "name": "[format('{0}/{1}', parameters('name'), 'scm')]",
-              "properties": {
-                "allow": false
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.Web/sites', parameters('name'))]"
-              ]
-            },
-            {
-              "type": "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies",
-              "apiVersion": "2025-03-01",
-              "name": "[format('{0}/{1}/{2}', parameters('name'), 'staging', 'ftp')]",
-              "properties": {
-                "allow": false
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging')]"
-              ]
-            },
-            {
-              "type": "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies",
-              "apiVersion": "2025-03-01",
-              "name": "[format('{0}/{1}/{2}', parameters('name'), 'staging', 'scm')]",
-              "properties": {
-                "allow": false
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging')]"
-              ]
-            },
-            {
-              "type": "Microsoft.Authorization/roleAssignments",
-              "apiVersion": "2022-04-01",
-              "scope": "[format('Microsoft.ContainerRegistry/registries/{0}', parameters('containerRegistryName'))]",
-              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('containerRegistryName')), resourceId('Microsoft.Web/sites', parameters('name')), variables('acrPullRoleDefinitionId'))]",
-              "properties": {
-                "roleDefinitionId": "[variables('acrPullRoleDefinitionId')]",
-                "principalId": "[reference(resourceId('Microsoft.Web/sites', parameters('name')), '2025-03-01', 'full').identity.principalId]",
-                "principalType": "ServicePrincipal"
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.Web/sites', parameters('name'))]"
-              ]
-            },
-            {
-              "type": "Microsoft.Authorization/roleAssignments",
-              "apiVersion": "2022-04-01",
-              "scope": "[format('Microsoft.ContainerRegistry/registries/{0}', parameters('containerRegistryName'))]",
-              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('containerRegistryName')), resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging'), variables('acrPullRoleDefinitionId'))]",
-              "properties": {
-                "roleDefinitionId": "[variables('acrPullRoleDefinitionId')]",
-                "principalId": "[reference(resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging'), '2025-03-01', 'full').identity.principalId]",
-                "principalType": "ServicePrincipal"
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging')]"
-              ]
-            },
-            {
-              "type": "Microsoft.Insights/autoscalesettings",
-              "apiVersion": "2022-10-01",
-              "name": "[format('{0}-autoscale', parameters('name'))]",
-              "location": "[parameters('location')]",
-              "tags": "[parameters('tags')]",
-              "properties": {
-                "enabled": "[parameters('autoscaleEnabled')]",
-                "targetResourceUri": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
-                "profiles": [
-                  {
-                    "copy": [
-                      {
-                        "name": "rules",
-                        "count": "[length(createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M')))]",
-                        "input": {
-                          "metricTrigger": {
-                            "metricName": "CpuPercentage",
-                            "metricNamespace": "Microsoft.Web/serverfarms",
-                            "metricResourceUri": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
-                            "timeGrain": "PT1M",
-                            "statistic": "Average",
-                            "timeWindow": "[createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M'))[copyIndex('rules')].timeWindow]",
-                            "timeAggregation": "Average",
-                            "operator": "[createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M'))[copyIndex('rules')].operator]",
-                            "threshold": "[createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M'))[copyIndex('rules')].threshold]",
-                            "dividePerInstance": false
-                          },
-                          "scaleAction": {
-                            "direction": "[createArray(createObject('direction', 'Increase', 'operator', 'GreaterThan', 'threshold', 70, 'timeWindow', 'PT10M'), createObject('direction', 'Decrease', 'operator', 'LessThan', 'threshold', 30, 'timeWindow', 'PT15M'))[copyIndex('rules')].direction]",
-                            "type": "ChangeCount",
-                            "value": "1",
-                            "cooldown": "PT5M"
-                          }
-                        }
-                      }
-                    ],
-                    "name": "cpu",
-                    "capacity": {
-                      "minimum": "[string(parameters('minimumInstanceCount'))]",
-                      "default": "[string(parameters('minimumInstanceCount'))]",
-                      "maximum": "[string(parameters('maximumInstanceCount'))]"
+                "zoneRedundancy": "Disabled",
+                "grafanaIntegrations": {
+                  "azureMonitorWorkspaceIntegrations": [
+                    {
+                      "azureMonitorWorkspaceResourceId": "[resourceId('Microsoft.Monitor/accounts', format('{0}-amw', parameters('namePrefix')))]"
                     }
-                  }
-                ]
+                  ]
+                }
               },
               "dependsOn": [
-                "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]"
+                "[resourceId('Microsoft.Monitor/accounts', format('{0}-amw', parameters('namePrefix')))]"
+              ]
+            },
+            {
+              "condition": "[variables('enablePrometheus')]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(resourceId('Microsoft.Monitor/accounts', format('{0}-amw', parameters('namePrefix'))), resourceId('Microsoft.Dashboard/grafana', take(format('{0}-{1}', take(parameters('namePrefix'), 14), variables('grafanaNameSuffix')), 29)), variables('monitoringDataReaderRoleDefinitionId'))]",
+              "properties": {
+                "roleDefinitionId": "[variables('monitoringDataReaderRoleDefinitionId')]",
+                "principalId": "[reference(resourceId('Microsoft.Dashboard/grafana', take(format('{0}-{1}', take(parameters('namePrefix'), 14), variables('grafanaNameSuffix')), 29)), '2025-08-01', 'full').identity.principalId]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Dashboard/grafana', take(format('{0}-{1}', take(parameters('namePrefix'), 14), variables('grafanaNameSuffix')), 29))]",
+                "[resourceId('Microsoft.Monitor/accounts', format('{0}-amw', parameters('namePrefix')))]"
               ]
             }
           ],
           "outputs": {
-            "planId": {
+            "logAnalyticsWorkspaceId": {
               "type": "string",
-              "value": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]"
+              "value": "[if(variables('enableLogs'), resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-law', parameters('namePrefix'))), '')]"
             },
-            "planName": {
+            "azureMonitorWorkspaceId": {
               "type": "string",
-              "value": "[variables('planName')]"
+              "value": "[if(variables('enablePrometheus'), resourceId('Microsoft.Monitor/accounts', format('{0}-amw', parameters('namePrefix'))), '')]"
             },
+            "azureMonitorDataCollectionRuleId": {
+              "type": "string",
+              "value": "[if(variables('enablePrometheus'), reference(resourceId('Microsoft.Monitor/accounts', format('{0}-amw', parameters('namePrefix'))), '2023-04-03').defaultIngestionSettings.dataCollectionRuleResourceId, '')]"
+            },
+            "grafanaId": {
+              "type": "string",
+              "value": "[if(variables('enablePrometheus'), resourceId('Microsoft.Dashboard/grafana', take(format('{0}-{1}', take(parameters('namePrefix'), 14), variables('grafanaNameSuffix')), 29)), '')]"
+            },
+            "grafanaEndpoint": {
+              "type": "string",
+              "value": "[if(variables('enablePrometheus'), reference(resourceId('Microsoft.Dashboard/grafana', take(format('{0}-{1}', take(parameters('namePrefix'), 14), variables('grafanaNameSuffix')), 29)), '2025-08-01').endpoint, '')]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "condition": "[variables('usesAksAutomatic')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "aksAutomatic",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "name": {
+            "value": "[variables('aksClusterName')]"
+          },
+          "containerRegistryName": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'containerRegistry'), '2025-04-01').outputs.name.value]"
+          },
+          "enablePrivateNetworking": {
+            "value": "[parameters('enablePrivateNetworking')]"
+          },
+          "apiServerSubnetId": "[if(parameters('enablePrivateNetworking'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.apiServerSubnetId.value), createObject('value', ''))]",
+          "userNodeSubnetId": "[if(parameters('enablePrivateNetworking'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.userNodeSubnetId.value), createObject('value', ''))]",
+          "systemNodeSubnetId": "[if(parameters('enablePrivateNetworking'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.systemNodeSubnetId.value), createObject('value', ''))]",
+          "clusterIdentityId": "[if(parameters('enablePrivateNetworking'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.clusterIdentityId.value), createObject('value', ''))]",
+          "logAnalyticsWorkspaceResourceId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aksObservability'), '2025-04-01').outputs.logAnalyticsWorkspaceId.value]"
+          },
+          "enablePrometheus": {
+            "value": "[equals(parameters('aksObservabilityTier'), 'Full')]"
+          },
+          "azureMonitorDataCollectionRuleId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aksObservability'), '2025-04-01').outputs.azureMonitorDataCollectionRuleId.value]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "7396716142781629398"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Azure region for the AKS Automatic cluster."
+              }
+            },
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "AKS cluster name and DNS prefix."
+              }
+            },
+            "containerRegistryName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the solution registry from which AKS can pull images."
+              }
+            },
+            "enablePrivateNetworking": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Create a private cluster and attach it to the supplied custom network."
+              }
+            },
+            "apiServerSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "API server subnet for a private AKS cluster."
+              }
+            },
+            "userNodeSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "User node subnet for a private AKS Automatic cluster."
+              }
+            },
+            "systemNodeSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Managed system node subnet for a private AKS Automatic cluster."
+              }
+            },
+            "clusterIdentityId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Resource ID of the user-assigned identity used with a custom VNet."
+              }
+            },
+            "logAnalyticsWorkspaceResourceId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Log Analytics workspace resource ID for Container Insights."
+              }
+            },
+            "enablePrometheus": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Enable managed Prometheus metrics collection."
+              }
+            },
+            "azureMonitorDataCollectionRuleId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Default Azure Monitor workspace data collection rule resource ID."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Resource tags."
+              }
+            }
+          },
+          "variables": {
+            "useContainerInsights": "[not(empty(parameters('logAnalyticsWorkspaceResourceId')))]",
+            "clusterIdentity": "[if(parameters('enablePrivateNetworking'), createObject('type', 'UserAssigned', 'userAssignedIdentities', createObject(format('{0}', parameters('clusterIdentityId')), createObject())), createObject('type', 'SystemAssigned'))]",
+            "acrPullRoleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ContainerService/managedClusters",
+              "apiVersion": "2025-10-01",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "sku": {
+                "name": "Automatic",
+                "tier": "Standard"
+              },
+              "identity": "[variables('clusterIdentity')]",
+              "properties": {
+                "dnsPrefix": "[parameters('name')]",
+                "enableRBAC": true,
+                "disableLocalAccounts": true,
+                "aadProfile": {
+                  "managed": true,
+                  "enableAzureRBAC": true,
+                  "tenantID": "[subscription().tenantId]"
+                },
+                "apiServerAccessProfile": "[if(parameters('enablePrivateNetworking'), createObject('enablePrivateCluster', true(), 'enablePrivateClusterPublicFQDN', false(), 'subnetId', parameters('apiServerSubnetId')), createObject('enablePrivateCluster', false()))]",
+                "networkProfile": {
+                  "outboundType": "loadBalancer"
+                },
+                "hostedSystemProfile": "[if(parameters('enablePrivateNetworking'), createObject('systemNodeSubnetID', parameters('systemNodeSubnetId'), 'nodeSubnetID', parameters('userNodeSubnetId')), null())]",
+                "oidcIssuerProfile": {
+                  "enabled": true
+                },
+                "securityProfile": {
+                  "workloadIdentity": {
+                    "enabled": true
+                  },
+                  "imageCleaner": {
+                    "enabled": true,
+                    "intervalHours": 24
+                  }
+                },
+                "azureMonitorProfile": {
+                  "metrics": {
+                    "enabled": "[parameters('enablePrometheus')]"
+                  }
+                },
+                "addonProfiles": {
+                  "omsagent": {
+                    "enabled": "[variables('useContainerInsights')]",
+                    "config": "[if(variables('useContainerInsights'), createObject('logAnalyticsWorkspaceResourceID', parameters('logAnalyticsWorkspaceResourceId'), 'useAADAuth', 'true'), createObject())]"
+                  },
+                  "azurepolicy": {
+                    "enabled": true
+                  }
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ContainerRegistry/registries', parameters('containerRegistryName'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('containerRegistryName')), resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), variables('acrPullRoleDefinitionId'))]",
+              "properties": {
+                "roleDefinitionId": "[variables('acrPullRoleDefinitionId')]",
+                "principalId": "[reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2025-10-01').identityProfile.kubeletidentity.objectId]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
+              ]
+            },
+            {
+              "condition": "[parameters('enablePrometheus')]",
+              "type": "Microsoft.ContainerService/managedClusters/providers/dataCollectionRuleAssociations",
+              "apiVersion": "2025-05-11",
+              "name": "[format('{0}/microsoft.insights/{1}-prometheus', parameters('name'), parameters('name'))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "description": "Association of the Azure Monitor workspace data collection rule with this AKS cluster.",
+                "dataCollectionRuleId": "[parameters('azureMonitorDataCollectionRuleId')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
+              ]
+            },
+            {
+              "condition": "[variables('useContainerInsights')]",
+              "type": "Microsoft.Insights/diagnosticSettings",
+              "apiVersion": "2021-05-01-preview",
+              "scope": "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]",
+              "name": "aks-control-plane",
+              "properties": {
+                "workspaceId": "[parameters('logAnalyticsWorkspaceResourceId')]",
+                "logAnalyticsDestinationType": "Dedicated",
+                "logs": [
+                  {
+                    "category": "kube-apiserver",
+                    "enabled": true
+                  },
+                  {
+                    "category": "kube-audit",
+                    "enabled": true
+                  },
+                  {
+                    "category": "kube-audit-admin",
+                    "enabled": true
+                  },
+                  {
+                    "category": "kube-controller-manager",
+                    "enabled": true
+                  },
+                  {
+                    "category": "kube-scheduler",
+                    "enabled": true
+                  },
+                  {
+                    "category": "cluster-autoscaler",
+                    "enabled": true
+                  },
+                  {
+                    "category": "guard",
+                    "enabled": true
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
+              ]
+            }
+          ],
+          "outputs": {
             "id": {
               "type": "string",
-              "value": "[resourceId('Microsoft.Web/sites', parameters('name'))]"
+              "value": "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
             },
             "name": {
               "type": "string",
               "value": "[parameters('name')]"
             },
-            "url": {
+            "fqdn": {
               "type": "string",
-              "value": "[uri(format('https://{0}', reference(resourceId('Microsoft.Web/sites', parameters('name')), '2025-03-01').defaultHostName), '/')]"
+              "value": "[if(parameters('enablePrivateNetworking'), reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2025-10-01').privateFQDN, reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2025-10-01').fqdn)]"
             },
-            "stagingId": {
+            "kubeletIdentityObjectId": {
               "type": "string",
-              "value": "[resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging')]"
-            },
-            "stagingName": {
-              "type": "string",
-              "value": "staging"
-            },
-            "stagingUrl": {
-              "type": "string",
-              "value": "[uri(format('https://{0}', reference(resourceId('Microsoft.Web/sites/slots', parameters('name'), 'staging'), '2025-03-01').defaultHostName), '/')]"
+              "value": "[reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2025-10-01').identityProfile.kubeletidentity.objectId]"
             }
           }
         }
       },
       "dependsOn": [
-        "[resourceId('Microsoft.Resources/deployments', 'containerRegistry')]"
+        "[resourceId('Microsoft.Resources/deployments', 'aksObservability')]",
+        "[resourceId('Microsoft.Resources/deployments', 'containerRegistry')]",
+        "[resourceId('Microsoft.Resources/deployments', 'privateNetworking')]"
+      ]
+    },
+    {
+      "condition": "[not(variables('usesAksAutomatic'))]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "aksStandard",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "name": {
+            "value": "[variables('aksClusterName')]"
+          },
+          "containerRegistryName": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'containerRegistry'), '2025-04-01').outputs.name.value]"
+          },
+          "enablePrivateNetworking": {
+            "value": "[parameters('enablePrivateNetworking')]"
+          },
+          "apiServerSubnetId": "[if(parameters('enablePrivateNetworking'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.apiServerSubnetId.value), createObject('value', ''))]",
+          "nodeSubnetId": "[if(parameters('enablePrivateNetworking'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.userNodeSubnetId.value), createObject('value', ''))]",
+          "clusterIdentityId": "[if(parameters('enablePrivateNetworking'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.clusterIdentityId.value), createObject('value', ''))]",
+          "systemNodeVmSize": {
+            "value": "[parameters('aksSystemNodeVmSize')]"
+          },
+          "userNodeVmSize": {
+            "value": "[parameters('aksUserNodeVmSize')]"
+          },
+          "minimumNodeCount": {
+            "value": "[parameters('aksMinimumNodeCount')]"
+          },
+          "maximumNodeCount": {
+            "value": "[parameters('aksMaximumNodeCount')]"
+          },
+          "logAnalyticsWorkspaceResourceId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aksObservability'), '2025-04-01').outputs.logAnalyticsWorkspaceId.value]"
+          },
+          "enablePrometheus": {
+            "value": "[equals(parameters('aksObservabilityTier'), 'Full')]"
+          },
+          "azureMonitorDataCollectionRuleId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aksObservability'), '2025-04-01').outputs.azureMonitorDataCollectionRuleId.value]"
+          },
+          "tags": {
+            "value": "[parameters('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "4955321527318625633"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Azure region for the AKS Standard cluster."
+              }
+            },
+            "name": {
+              "type": "string",
+              "metadata": {
+                "description": "AKS cluster name and DNS prefix."
+              }
+            },
+            "containerRegistryName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the solution registry from which AKS can pull images."
+              }
+            },
+            "enablePrivateNetworking": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Create a private cluster and attach it to the supplied custom network."
+              }
+            },
+            "apiServerSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "API server subnet for a private AKS cluster."
+              }
+            },
+            "nodeSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Node subnet for a private AKS cluster."
+              }
+            },
+            "clusterIdentityId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Resource ID of the user-assigned identity used with a custom VNet."
+              }
+            },
+            "systemNodeVmSize": {
+              "type": "string",
+              "defaultValue": "Standard_D4as_v5",
+              "metadata": {
+                "description": "System node VM size."
+              }
+            },
+            "userNodeVmSize": {
+              "type": "string",
+              "defaultValue": "Standard_D4as_v5",
+              "metadata": {
+                "description": "User node VM size."
+              }
+            },
+            "minimumNodeCount": {
+              "type": "int",
+              "defaultValue": 1,
+              "minValue": 1,
+              "maxValue": 10,
+              "metadata": {
+                "description": "Minimum and initial node count."
+              }
+            },
+            "maximumNodeCount": {
+              "type": "int",
+              "defaultValue": 3,
+              "minValue": 1,
+              "maxValue": 50,
+              "metadata": {
+                "description": "Maximum node count."
+              }
+            },
+            "logAnalyticsWorkspaceResourceId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Log Analytics workspace resource ID for Container Insights."
+              }
+            },
+            "enablePrometheus": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Enable managed Prometheus metrics collection."
+              }
+            },
+            "azureMonitorDataCollectionRuleId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Default Azure Monitor workspace data collection rule resource ID."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Resource tags."
+              }
+            }
+          },
+          "variables": {
+            "useContainerInsights": "[not(empty(parameters('logAnalyticsWorkspaceResourceId')))]",
+            "clusterIdentity": "[if(parameters('enablePrivateNetworking'), createObject('type', 'UserAssigned', 'userAssignedIdentities', createObject(format('{0}', parameters('clusterIdentityId')), createObject())), createObject('type', 'SystemAssigned'))]",
+            "nodeSubnet": "[if(parameters('enablePrivateNetworking'), parameters('nodeSubnetId'), null())]",
+            "acrPullRoleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ContainerService/managedClusters",
+              "apiVersion": "2025-10-01",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "sku": {
+                "name": "Base",
+                "tier": "Standard"
+              },
+              "identity": "[variables('clusterIdentity')]",
+              "properties": {
+                "dnsPrefix": "[parameters('name')]",
+                "enableRBAC": true,
+                "disableLocalAccounts": true,
+                "aadProfile": {
+                  "managed": true,
+                  "enableAzureRBAC": true,
+                  "tenantID": "[subscription().tenantId]"
+                },
+                "apiServerAccessProfile": "[if(parameters('enablePrivateNetworking'), createObject('enablePrivateCluster', true(), 'enablePrivateClusterPublicFQDN', false(), 'enableVnetIntegration', true(), 'subnetId', parameters('apiServerSubnetId'), 'privateDNSZone', 'system'), createObject('enablePrivateCluster', false()))]",
+                "agentPoolProfiles": [
+                  {
+                    "name": "system",
+                    "mode": "System",
+                    "type": "VirtualMachineScaleSets",
+                    "count": "[parameters('minimumNodeCount')]",
+                    "minCount": "[parameters('minimumNodeCount')]",
+                    "maxCount": "[parameters('maximumNodeCount')]",
+                    "enableAutoScaling": true,
+                    "vmSize": "[parameters('systemNodeVmSize')]",
+                    "osType": "Linux",
+                    "osSKU": "AzureLinux",
+                    "osDiskType": "Ephemeral",
+                    "vnetSubnetID": "[variables('nodeSubnet')]",
+                    "nodeTaints": [
+                      "CriticalAddonsOnly=true:NoSchedule"
+                    ],
+                    "upgradeSettings": {
+                      "maxSurge": "33%"
+                    }
+                  },
+                  {
+                    "name": "user",
+                    "mode": "User",
+                    "type": "VirtualMachineScaleSets",
+                    "count": "[parameters('minimumNodeCount')]",
+                    "minCount": "[parameters('minimumNodeCount')]",
+                    "maxCount": "[parameters('maximumNodeCount')]",
+                    "enableAutoScaling": true,
+                    "vmSize": "[parameters('userNodeVmSize')]",
+                    "osType": "Linux",
+                    "osSKU": "AzureLinux",
+                    "osDiskType": "Ephemeral",
+                    "vnetSubnetID": "[variables('nodeSubnet')]",
+                    "upgradeSettings": {
+                      "maxSurge": "33%"
+                    }
+                  }
+                ],
+                "networkProfile": {
+                  "networkPlugin": "azure",
+                  "networkPluginMode": "overlay",
+                  "networkDataplane": "cilium",
+                  "networkPolicy": "cilium",
+                  "loadBalancerSku": "standard",
+                  "outboundType": "loadBalancer"
+                },
+                "autoUpgradeProfile": {
+                  "upgradeChannel": "stable",
+                  "nodeOSUpgradeChannel": "SecurityPatch"
+                },
+                "ingressProfile": {
+                  "gatewayAPI": {
+                    "installation": "Standard"
+                  },
+                  "webAppRouting": {
+                    "enabled": true,
+                    "gatewayAPIImplementations": {
+                      "appRoutingIstio": {
+                        "mode": "Enabled"
+                      }
+                    }
+                  }
+                },
+                "oidcIssuerProfile": {
+                  "enabled": true
+                },
+                "securityProfile": {
+                  "workloadIdentity": {
+                    "enabled": true
+                  },
+                  "imageCleaner": {
+                    "enabled": true,
+                    "intervalHours": 24
+                  }
+                },
+                "azureMonitorProfile": {
+                  "metrics": {
+                    "enabled": "[parameters('enablePrometheus')]"
+                  }
+                },
+                "addonProfiles": {
+                  "omsagent": {
+                    "enabled": "[variables('useContainerInsights')]",
+                    "config": "[if(variables('useContainerInsights'), createObject('logAnalyticsWorkspaceResourceID', parameters('logAnalyticsWorkspaceResourceId'), 'useAADAuth', 'true'), createObject())]"
+                  },
+                  "azurepolicy": {
+                    "enabled": true
+                  }
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ContainerRegistry/registries', parameters('containerRegistryName'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('containerRegistryName')), resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), variables('acrPullRoleDefinitionId'))]",
+              "properties": {
+                "roleDefinitionId": "[variables('acrPullRoleDefinitionId')]",
+                "principalId": "[reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2025-10-01').identityProfile.kubeletidentity.objectId]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
+              ]
+            },
+            {
+              "condition": "[parameters('enablePrometheus')]",
+              "type": "Microsoft.ContainerService/managedClusters/providers/dataCollectionRuleAssociations",
+              "apiVersion": "2025-05-11",
+              "name": "[format('{0}/microsoft.insights/{1}-prometheus', parameters('name'), parameters('name'))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "description": "Association of the Azure Monitor workspace data collection rule with this AKS cluster.",
+                "dataCollectionRuleId": "[parameters('azureMonitorDataCollectionRuleId')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
+              ]
+            },
+            {
+              "condition": "[variables('useContainerInsights')]",
+              "type": "Microsoft.Insights/diagnosticSettings",
+              "apiVersion": "2021-05-01-preview",
+              "scope": "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]",
+              "name": "aks-control-plane",
+              "properties": {
+                "workspaceId": "[parameters('logAnalyticsWorkspaceResourceId')]",
+                "logAnalyticsDestinationType": "Dedicated",
+                "logs": [
+                  {
+                    "category": "kube-apiserver",
+                    "enabled": true
+                  },
+                  {
+                    "category": "kube-audit",
+                    "enabled": true
+                  },
+                  {
+                    "category": "kube-audit-admin",
+                    "enabled": true
+                  },
+                  {
+                    "category": "kube-controller-manager",
+                    "enabled": true
+                  },
+                  {
+                    "category": "kube-scheduler",
+                    "enabled": true
+                  },
+                  {
+                    "category": "cluster-autoscaler",
+                    "enabled": true
+                  },
+                  {
+                    "category": "guard",
+                    "enabled": true
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "id": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.ContainerService/managedClusters', parameters('name'))]"
+            },
+            "name": {
+              "type": "string",
+              "value": "[parameters('name')]"
+            },
+            "fqdn": {
+              "type": "string",
+              "value": "[if(parameters('enablePrivateNetworking'), reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2025-10-01').privateFQDN, reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2025-10-01').fqdn)]"
+            },
+            "kubeletIdentityObjectId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ContainerService/managedClusters', parameters('name')), '2025-10-01').identityProfile.kubeletidentity.objectId]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'aksObservability')]",
+        "[resourceId('Microsoft.Resources/deployments', 'containerRegistry')]",
+        "[resourceId('Microsoft.Resources/deployments', 'privateNetworking')]"
+      ]
+    },
+    {
+      "condition": "[parameters('enablePrivateNetworking')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "privateEndpoints",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "subnetId": "[if(parameters('enablePrivateNetworking'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.privateEndpointSubnetId.value), createObject('value', ''))]",
+          "tags": {
+            "value": "[parameters('tags')]"
+          },
+          "targets": "[if(parameters('enablePrivateNetworking'), createObject('value', createArray(createObject('name', format('{0}-blob-pe', variables('storageAccountName')), 'resourceId', reference(resourceId('Microsoft.Resources/deployments', 'storageAccount'), '2025-04-01').outputs.id.value, 'groupId', 'blob', 'dnsZoneId', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.dnsZoneIds.value.blob), createObject('name', format('{0}-pe', variables('containerRegistryName')), 'resourceId', reference(resourceId('Microsoft.Resources/deployments', 'containerRegistry'), '2025-04-01').outputs.id.value, 'groupId', 'registry', 'dnsZoneId', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.dnsZoneIds.value.registry), createObject('name', format('{0}-pe', variables('postgresqlName')), 'resourceId', reference(resourceId('Microsoft.Resources/deployments', 'postgresql'), '2025-04-01').outputs.id.value, 'groupId', 'postgresqlServer', 'dnsZoneId', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.dnsZoneIds.value.postgresql), createObject('name', format('{0}-pe', variables('keyVaultName')), 'resourceId', reference(resourceId('Microsoft.Resources/deployments', 'keyVault'), '2025-04-01').outputs.id.value, 'groupId', 'vault', 'dnsZoneId', reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.dnsZoneIds.value.vault))), createObject('value', createArray()))]"
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "5303095078716678931"
+            }
+          },
+          "definitions": {
+            "endpointTarget": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "resourceId": {
+                  "type": "string"
+                },
+                "groupId": {
+                  "type": "string"
+                },
+                "dnsZoneId": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Azure region for the private endpoints."
+              }
+            },
+            "subnetId": {
+              "type": "string",
+              "metadata": {
+                "description": "Non-delegated private endpoint subnet ID."
+              }
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/endpointTarget"
+              },
+              "metadata": {
+                "description": "Private Link targets for solution services."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Resource tags."
+              }
+            }
+          },
+          "resources": {
+            "endpoints": {
+              "copy": {
+                "name": "endpoints",
+                "count": "[length(parameters('targets'))]"
+              },
+              "type": "Microsoft.Network/privateEndpoints",
+              "apiVersion": "2025-01-01",
+              "name": "[parameters('targets')[copyIndex()].name]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "subnet": {
+                  "id": "[parameters('subnetId')]"
+                },
+                "privateLinkServiceConnections": [
+                  {
+                    "name": "[parameters('targets')[copyIndex()].name]",
+                    "properties": {
+                      "privateLinkServiceId": "[parameters('targets')[copyIndex()].resourceId]",
+                      "groupIds": [
+                        "[parameters('targets')[copyIndex()].groupId]"
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "zoneGroups": {
+              "copy": {
+                "name": "zoneGroups",
+                "count": "[length(parameters('targets'))]"
+              },
+              "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+              "apiVersion": "2025-01-01",
+              "name": "[format('{0}/{1}', parameters('targets')[copyIndex()].name, 'default')]",
+              "properties": {
+                "privateDnsZoneConfigs": [
+                  {
+                    "name": "service",
+                    "properties": {
+                      "privateDnsZoneId": "[parameters('targets')[copyIndex()].dnsZoneId]"
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[format('endpoints[{0}]', copyIndex())]"
+              ]
+            }
+          },
+          "outputs": {
+            "endpointIds": {
+              "type": "array",
+              "copy": {
+                "count": "[length(parameters('targets'))]",
+                "input": "[resourceId('Microsoft.Network/privateEndpoints', parameters('targets')[copyIndex()].name)]"
+              }
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'containerRegistry')]",
+        "[resourceId('Microsoft.Resources/deployments', 'keyVault')]",
+        "[resourceId('Microsoft.Resources/deployments', 'postgresql')]",
+        "[resourceId('Microsoft.Resources/deployments', 'privateNetworking')]",
+        "[resourceId('Microsoft.Resources/deployments', 'storageAccount')]"
       ]
     }
   ],
   "outputs": {
-    "appServicePlanId": {
+    "vnetId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.planId.value]"
+      "value": "[if(parameters('enablePrivateNetworking'), reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.vnetId.value, '')]"
     },
-    "appServicePlanName": {
+    "apiServerSubnetId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.planName.value]"
+      "value": "[if(parameters('enablePrivateNetworking'), reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.apiServerSubnetId.value, '')]"
     },
-    "webAppId": {
+    "systemNodeSubnetId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.id.value]"
+      "value": "[if(parameters('enablePrivateNetworking'), reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.systemNodeSubnetId.value, '')]"
     },
-    "webAppName": {
+    "userNodeSubnetId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.name.value]"
+      "value": "[if(parameters('enablePrivateNetworking'), reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.userNodeSubnetId.value, '')]"
     },
-    "webAppUrl": {
+    "privateEndpointSubnetId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.url.value]"
+      "value": "[if(parameters('enablePrivateNetworking'), reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.privateEndpointSubnetId.value, '')]"
     },
-    "stagingSlotId": {
-      "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.stagingId.value]"
+    "privateDnsZoneIds": {
+      "type": "object",
+      "value": "[if(parameters('enablePrivateNetworking'), reference(resourceId('Microsoft.Resources/deployments', 'privateNetworking'), '2025-04-01').outputs.dnsZoneIds.value, createObject())]"
     },
-    "stagingSlotName": {
-      "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.stagingName.value]"
+    "privateEndpointIds": {
+      "type": "array",
+      "value": "[if(parameters('enablePrivateNetworking'), reference(resourceId('Microsoft.Resources/deployments', 'privateEndpoints'), '2025-04-01').outputs.endpointIds.value, createArray())]"
     },
-    "stagingSlotUrl": {
+    "aksClusterId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'appService'), '2025-04-01').outputs.stagingUrl.value]"
+      "value": "[if(variables('usesAksAutomatic'), reference(resourceId('Microsoft.Resources/deployments', 'aksAutomatic'), '2025-04-01').outputs.id.value, reference(resourceId('Microsoft.Resources/deployments', 'aksStandard'), '2025-04-01').outputs.id.value)]"
+    },
+    "aksClusterName": {
+      "type": "string",
+      "value": "[if(variables('usesAksAutomatic'), reference(resourceId('Microsoft.Resources/deployments', 'aksAutomatic'), '2025-04-01').outputs.name.value, reference(resourceId('Microsoft.Resources/deployments', 'aksStandard'), '2025-04-01').outputs.name.value)]"
+    },
+    "aksClusterFqdn": {
+      "type": "string",
+      "value": "[if(variables('usesAksAutomatic'), reference(resourceId('Microsoft.Resources/deployments', 'aksAutomatic'), '2025-04-01').outputs.fqdn.value, reference(resourceId('Microsoft.Resources/deployments', 'aksStandard'), '2025-04-01').outputs.fqdn.value)]"
+    },
+    "aksKubeletIdentityObjectId": {
+      "type": "string",
+      "value": "[if(variables('usesAksAutomatic'), reference(resourceId('Microsoft.Resources/deployments', 'aksAutomatic'), '2025-04-01').outputs.kubeletIdentityObjectId.value, reference(resourceId('Microsoft.Resources/deployments', 'aksStandard'), '2025-04-01').outputs.kubeletIdentityObjectId.value)]"
+    },
+    "aksClusterType": {
+      "type": "string",
+      "value": "[if(variables('usesAksAutomatic'), 'Automatic', 'Standard')]"
+    },
+    "logAnalyticsWorkspaceId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aksObservability'), '2025-04-01').outputs.logAnalyticsWorkspaceId.value]"
+    },
+    "azureMonitorWorkspaceId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aksObservability'), '2025-04-01').outputs.azureMonitorWorkspaceId.value]"
+    },
+    "grafanaId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aksObservability'), '2025-04-01').outputs.grafanaId.value]"
+    },
+    "grafanaEndpoint": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'aksObservability'), '2025-04-01').outputs.grafanaEndpoint.value]"
     },
     "storageAccountName": {
       "type": "string",

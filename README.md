@@ -4,93 +4,158 @@ Sample solution template for publishing as an Azure Application offer (private p
 
 ## Resources
 
-The root template composes one module per new resource under `src/modules/`, alongside the existing storage account. All resources share the selected location and tags. Additional resources can be added as modules without changing the existing resource implementations.
+The root template composes one Bicep module per service and provisions AKS hosting infrastructure without an application image or Kubernetes workload.
 
 | Resource | Initial configuration |
 |---|---|
-| Storage account | Existing StorageV2 configuration, HTTPS and TLS 1.2 required |
+| AKS | AKS Automatic in Azure public cloud; AKS Standard fallback in Azure Government |
 | Azure Container Registry | Basic by default; Standard and Premium available; admin credentials disabled |
 | PostgreSQL Flexible Server | PostgreSQL 16, Burstable Standard_B1ms, 32 GiB storage, seven-day backups, no HA; UTF8 `deeplynx` database and `vector` extension allowlisted |
 | Key Vault | Standard tier, Azure RBAC, soft delete and purge protection with 90-day retention |
-| Azure App Service | Linux Standard S1 plan, production app and staging slot, separate system-assigned identities, public HTTPS, TLS 1.2 minimum, basic publishing authentication disabled |
+| Storage account | StorageV2, HTTPS and TLS 1.2 required |
+| Observability | Container Insights and control-plane logs by default; None or Full (Managed Prometheus + Managed Grafana) selectable |
 
-The `solutionPrefix` parameter accepts 3-10 lowercase letters or numbers, starting with a letter. Deterministic suffixes based on the resource group ID are appended to resource names. Outputs expose resource IDs and service endpoints, never credentials.
+All resources share the selected location and tags. AKS uses a Standard SLA tier, Microsoft Entra integration, Azure RBAC, OIDC, Workload Identity, disabled local accounts, Azure Policy, and managed-identity ACR pulls.
 
-These are starter settings, not a production sizing or availability recommendation. PostgreSQL and App Service SKU availability and compute quota must be checked in the target region before deployment. App Service resources use API version `2025-03-01`; confirm continued support before deployment.
+The `solutionPrefix` parameter accepts 3-10 lowercase letters or numbers, starting with a letter. Deterministic suffixes based on the resource group ID are appended to resource names. Outputs expose resource IDs and endpoints, never credentials.
 
-### Access and credentials
+These are starter settings, not a workload sizing or regional availability guarantee. Confirm AKS, VM, Managed Grafana, managed Prometheus, and supporting-service availability and quota before deployment.
 
-- Supply the required `postgresqlAdministratorPassword` securely at deployment time. It has no default and is a secure parameter in both the root template and PostgreSQL module. Do not commit it to the test parameter file.
-- Marketplace collects and confirms the password using a [PasswordBox](https://learn.microsoft.com/en-us/azure/azure-resource-manager/managed-applications/microsoft-common-passwordbox). The UI requires 12-128 characters with uppercase, lowercase, numbers, and symbols; PostgreSQL also rejects passwords containing the administrator login.
-- Public endpoints are enabled. PostgreSQL has no firewall rules, so client connections are denied until explicit rules or private connectivity are configured. No blanket Azure-services firewall exception is created.
-- Production and staging each receive the `AcrPull` role on the solution registry through their own system-assigned managed identity. Image pulls use managed-identity authentication, not registry credentials. The deploying identity must have `Microsoft.Authorization/roleAssignments/write` permission at that scope in addition to resource creation permissions. Storage and Key Vault application permissions, private endpoints, database access, and vault secrets are not provisioned; configure them separately. The PostgreSQL password is not automatically stored in Key Vault.
-- Key Vault purge protection cannot be disabled once enabled. Deleted vaults remain protected for 90 days; recover an existing soft-deleted vault before redeploying with the same name.
+## AKS selection
 
-### PostgreSQL database and vector extension
+The template selects the AKS implementation from the active Azure cloud:
 
-The PostgreSQL module creates a database named `deeplynx` with UTF8 encoding and `en_US.utf8` collation. It sets the server's `azure.extensions` allowlist to `vector` (the PostgreSQL extension name for pgvector).
+| Cloud | AKS implementation | Capacity |
+|---|---|---|
+| Azure public cloud | AKS Automatic | Node auto-provisioning; buyers do not select VM sizes or node counts |
+| Azure Government | AKS Standard | Buyer-selectable system/user VM sizes and autoscaling bounds |
 
-**Allowlisting does not activate the extension in the database.** Azure requires a separate [database-level `CREATE EXTENSION` step](https://learn.microsoft.com/azure/postgresql/extensions/how-to-use-pgvector). After deployment, from a client with explicitly authorized network access, run [scripts/initialize-postgresql.sql](scripts/initialize-postgresql.sql) as the PostgreSQL administrator:
+The Government fallback uses:
+
+- Separate tainted system and untainted user node pools.
+- Azure CNI Overlay with Cilium.
+- Azure Linux nodes and ephemeral OS disks where supported.
+- Stable control-plane upgrades and SecurityPatch node OS upgrades.
+- One initial node per pool by default and a maximum of three.
+- Application Routing enabled for Gateway API-ready ingress infrastructure.
+
+The Application Routing add-on prepares ingress infrastructure, but the template does not create a Kubernetes `Gateway`, `HTTPRoute`, `Service`, certificate, custom domain, or application deployment.
+
+## Access and credentials
+
+- Supply the required `postgresqlAdministratorPassword` securely at deployment time. It has no default and is a secure parameter in both the root template and PostgreSQL module. Do not commit it to a test parameter file.
+- Marketplace collects and confirms the password using a PasswordBox.
+- Public endpoints are enabled by default for supporting services. In public mode, PostgreSQL has no firewall rules and client connections are denied until explicit rules or private connectivity are configured.
+- The AKS kubelet identity receives `AcrPull` on the solution registry. Image pulls use managed identity rather than registry credentials.
+- Creating the AKS identity, Network Contributor, `AcrPull`, and Grafana monitoring role assignments requires role-assignment permissions in addition to resource creation permissions.
+- Storage and Key Vault application permissions, database access, Workload Identity federated credentials, workload service accounts, and vault secrets are not provisioned. Configure them separately.
+- Key Vault purge protection cannot be disabled once enabled.
+
+## PostgreSQL database and vector extension
+
+The PostgreSQL module creates a `deeplynx` database with UTF8 encoding and `en_US.utf8` collation. It also allowlists the `vector` extension.
+
+Allowlisting does not activate the extension. After deployment, from an authorized client with network and DNS access, run:
 
 ```powershell
 psql "host=<postgresqlServerFqdn> dbname=deeplynx user=<postgresqlAdministratorLogin> sslmode=verify-full" -W -f ./scripts/initialize-postgresql.sql
 ```
 
-Install `psql` and configure its trusted root CA certificates for TLS verification. Enter the password directly at the prompt; do not put it in commands or source control. The script refuses other databases, runs `CREATE EXTENSION IF NOT EXISTS vector` in a transaction, and reports the installed extension version. It is safe to rerun. Application migrations can execute the same SQL using a suitably privileged connection before creating vector columns.
+Do not put the database password in commands or source control. The script is idempotent and fails if it is run against another database.
 
-The Marketplace ARM deployment creates the database and allowlist only; it does not run this SQL. Database initialization requires a separately authorized SQL connection. No firewall rules, broad Azure-services exception, or deployment-script infrastructure are added. Until initialization completes successfully, `vector` is not guaranteed to be installed in `deeplynx`.
+The Marketplace deployment creates the database and extension allowlist only. It does not run the database-level `CREATE EXTENSION`.
 
-### App Service configuration
+## Optional private networking
 
-- Marketplace buyers can select `S1` (default), `S2`, `S3`, `P0v4`, `P1v4`, `P2v4`, or `P3v4`. All support staging slots and rule-based autoscaling. Production and staging share plan capacity; a staging workload can consume resources even without production traffic. The plan incurs compute charges before an application is deployed.
-- `appServiceAutoscaleEnabled` defaults to `true`. `appServiceMinimumInstanceCount` defaults to `1` and sets initial, minimum, and fallback/default capacity; `appServiceMaximumInstanceCount` defaults to `3`. The minimum must not exceed the maximum. Standard permits at most 10 instances; Premium v4 permits at most 30. Marketplace validates these relationships; direct template callers must also supply valid combinations. When autoscaling is disabled, initial capacity is the minimum count.
-- Autoscaling uses the shared plan's average `CpuPercentage`, sampled every minute: add one instance above 70% averaged over 10 minutes, or remove one below 30% averaged over 15 minutes. Both actions use a five-minute cooldown and respect the configured bounds. Additional instances incur additional charges. These are starter rules, not workload-specific tuning.
-- Production and staging require HTTPS, with TLS 1.2 minimum for both app and SCM endpoints. FTP is disabled, and FTP/SCM basic publishing credentials are disabled. Use Microsoft Entra-authenticated management and deployment workflows; no application-level user authentication is configured.
-- Outputs include `appServicePlanId`, `appServicePlanName`, `webAppId`, `webAppName`, `webAppUrl`, `stagingSlotId`, `stagingSlotName`, and `stagingSlotUrl`, alongside unchanged backing-service outputs.
-- Before any separately authorized deployment, register `Microsoft.Web` and `Microsoft.Insights` and confirm regional SKU availability and subscription capacity. Local compilation does not verify regional availability or provisioning behavior.
+Private networking is intended for fresh deployments and defaults to disabled.
 
-### Deploying the application later
+| Mode | Network behavior |
+|---|---|
+| Public | No solution VNet or Private Link resources; AKS uses its public API server; ACR, Storage, PostgreSQL, and Key Vault retain selected public access settings |
+| Private | Custom VNet, private AKS API server, private endpoints for Blob, ACR, PostgreSQL, and Key Vault, and private DNS links |
 
-The registry starts empty. The app and staging slot omit `linuxFxVersion` and deploy no image, sample workload, or registry credentials. The [App Service resource schema](https://learn.microsoft.com/azure/templates/microsoft.web/2025-03-01/sites) makes the image/runtime setting optional. Local compilation and ARM-TTK validate this infrastructure-only configuration, but actual no-image provisioning has not been deployment-tested. No working application endpoint is expected initially. If Azure requires an image during provisioning, stop and obtain approval for an alternative rather than adding a sample image.
+Private mode supports Azure public cloud and Azure Government. The new VNet must use a canonical, aligned RFC1918 IPv4 range from `/8` through `/22`. The default is `10.0.0.0/22`.
 
-1. Build and push the real Linux application image to the solution ACR using an identity authorized to push images. `AcrPull` alone does not permit pushing.
-2. Configure the staging slot's container image as `<containerRegistryLoginServer>/<repository>:<tag>` using Deployment Center or an authenticated deployment pipeline. For the classic custom-container model used here, the resulting `linuxFxVersion` is `DOCKER|<containerRegistryLoginServer>/<repository>:<tag>`. Retain `acrUseManagedIdentityCreds: true`; do not add registry usernames or passwords. Allow registry role assignments time to propagate.
-3. Configure `WEBSITES_PORT` for the container's listening port (default routing is port 80), and have the application listen on `0.0.0.0`. Configure application settings, database credentials, PostgreSQL firewall/network access, and Storage/Key Vault permissions separately. Both slot identities already have image-pull permission; managed identities do not swap between slots.
-4. Validate the real application in staging, then swap to production manually or through a pipeline. Automatic slot swapping is not supported for Linux custom-container apps. Confirm both slots retain appropriate settings and identity access.
+| Subnet | Default range | Purpose |
+|---|---|---|
+| `aks-api-server` | `10.0.0.0/28` | AKS private API-server VNet integration |
+| `aks-system-nodes` | `10.0.1.0/24` | AKS Automatic managed system nodes |
+| `aks-user-nodes` | `10.0.2.0/24` | AKS Automatic user nodes; also used by AKS Standard private node pools |
+| `private-endpoints` | `10.0.3.0/24` | Blob, ACR, PostgreSQL, and Key Vault private endpoints |
 
-These template changes affect future deployments only. They do not migrate or delete any previously deployed Kubernetes resources. No existing-resource cleanup is included.
+Private mode also creates:
+
+- A user-assigned AKS cluster identity.
+- Network Contributor access at the custom VNet scope.
+- Four private endpoints and four cloud-specific private DNS zones.
+- Premium ACR regardless of the selected public-mode ACR tier.
+
+The template does not create VPN, ExpressRoute, peering, private DNS resolvers, private runners, jump hosts, NSGs, user-defined routes, firewalls, or managed NAT egress. Cluster administrators and image, application, or database deployment clients must provide their own private connectivity and DNS.
+
+CIDR and cloud validation occurs locally and in the ARM template. Local validation cannot detect overlap with a customer's connected networks. ARM deployments are incremental, and a failed validation does not automatically roll back independently created resources.
+
+## Observability
+
+Marketplace buyers can select:
+
+| Tier | Resources |
+|---|---|
+| `None` | No managed monitoring workspaces or control-plane diagnostic settings |
+| `Logs` | Log Analytics, Container Insights, and AKS control-plane diagnostic settings |
+| `Full` | Logs plus an Azure Monitor workspace, managed Prometheus association, and Managed Grafana |
+
+Full mode grants the Grafana identity Monitoring Data Reader at the Azure Monitor workspace scope and links the workspace through `grafanaIntegrations`.
+
+Observability resources increase cost. Managed Grafana and managed Prometheus regional/cloud availability must be confirmed before deployment.
+
+## Deploying the application later
+
+The ACR starts empty. The template deploys no image, workload, Service, Gateway, or HTTPRoute, so no working application endpoint is expected.
+
+A later application deployment should:
+
+1. Build and push the real image with an identity authorized for ACR push.
+2. Configure workload manifests and service accounts with the required managed identities.
+3. Configure Storage, Key Vault, and database authorization.
+4. Create a Gateway or HTTPRoute only after application ports, hostname, TLS requirements, and routing behavior are known.
+5. Deploy to a staging namespace or environment and validate it before production rollout.
+6. Configure disruption budgets, readiness/liveness probes, resource requests/limits, topology constraints, and workload-level autoscaling.
+
+The AKS template is not an existing-resource migration mechanism. It does not modify or delete previously deployed App Service resources or clusters.
 
 ## Layout
 
 | Folder | Purpose |
 |---|---|
-| `src/` | Bicep source you edit (`mainTemplate.bicep`, optional `modules/`) |
-| `package/` | Contents become the zip ROOT: `mainTemplate.json` (generated) + `createUiDefinition.json` |
-| `tests/` | Local package contract checks and sandbox deployment parameters (never packaged) |
-| `scripts/` | `build.ps1` (build, arm-ttk, zip) and `deploy-test.ps1` |
-| `dist/` | Versioned zips for Partner Center upload (git-ignored) |
-| `docs/` | Notes, screenshots, decisions |
+| `src/` | Bicep source (`mainTemplate.bicep` and service modules) |
+| `package/` | Marketplace ZIP root: generated `mainTemplate.json` plus `createUiDefinition.json` |
+| `tests/` | Offline package contracts and networking/UI snapshots |
+| `scripts/` | Build, validation, and separately authorized deployment helpers |
+| `dist/` | Versioned ZIPs for Partner Center upload |
+| `docs/` | Approved plans and implementation notes |
 
 ## Prerequisites
 
-- Azure CLI with Bicep (`az bicep install`)
-- PowerShell 7 (`pwsh`)
-- ARM Template Test Toolkit: clone https://github.com/Azure/arm-ttk and set `ARM_TTK_PATH` to the `arm-ttk/arm-ttk` folder
-    - Perminent solution:  ```[Environment]::SetEnvironmentVariable("ARM_TTK_PATH", "C:\src\arm-ttk\arm-ttk", "User")```
-    > Be sure to update the path from the example "C:\src\arm-ttk\arm-ttk" to the path the repo was cloned to
+- Azure CLI with Bicep.
+- PowerShell 7.
+- Node.js for Marketplace UI expression tests.
+- A Bicep CLI with the offline `snapshot` command.
+- ARM Template Test Toolkit for the full package workflow.
 
 ## Workflow
 
-1. Edit `src/mainTemplate.bicep`.
-2. Only with separate authorization, test deploy: `./scripts/deploy-test.ps1 -ResourceGroup rg-deeplynx -Location centralus`. Azure CLI prompts for the missing secure PostgreSQL password during both what-if and deployment; enter it directly in the terminal.
-3. Edit `package/createUiDefinition.json`; preview it in the Create UI Definition Sandbox (Azure portal).
-4. Build, run local package contract checks and ARM-TTK, and package: `./scripts/build.ps1 -Version 0.0.2`. To recheck the generated template and zip locally: `./tests/validate-package.ps1 -ZipPath ./dist/app-v0.0.2.zip`.
-5. Upload `dist/app-v0.0.2.zip` in Partner Center (plan > Technical configuration).
+1. Edit Bicep under `src/`.
+2. Build: `az bicep build --file ./src/mainTemplate.bicep --outfile ./package/mainTemplate.json`.
+3. Run offline validation: `pwsh -NoProfile -File ./tests/validate-package.ps1`.
+4. Build and package: `./scripts/build.ps1 -Version <version>`.
+5. Preview `package/createUiDefinition.json` in the Create UI Definition Sandbox.
+6. Upload the ZIP from `dist/` to Partner Center.
 
-In VS Code, Ctrl+Shift+B runs step 4. Other tasks are under Terminal > Run Task.
+No Azure what-if or deployment should be run without separate authorization. For an authorized deployment, `scripts/deploy-test.ps1` accepts a test parameter file and validates private CIDRs before contacting Azure.
 
 ## Notes
 
-- `package/mainTemplate.json` is generated. Do not edit it by hand.
-- `package/createUiDefinition.json` is a starter matched to the template parameters; refine it in Step 3.
-- Bump the version for every upload and keep each zip for rollback.
+- `package/mainTemplate.json` is generated; do not edit it by hand.
+- Bump the package version for every Partner Center upload.
+- Preserve each ZIP for rollback.
+- A local build does not prove regional availability, quota, managed Grafana availability, private DNS connectivity, or runtime behavior.

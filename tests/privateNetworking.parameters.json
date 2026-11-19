@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "aksObservabilityTier": { "value": "Logs" },
+    "aksSystemNodeVmSize": { "value": "Standard_D4as_v5" },
+    "aksUserNodeVmSize": { "value": "Standard_D4as_v5" },
+    "aksMinimumNodeCount": { "value": 1 },
+    "aksMaximumNodeCount": { "value": 3 },
+
+    "enablePrivateNetworking": { "value": true },
+    "vnetAddressPrefix": { "value": "10.0.0.0/22" },
+    "containerRegistrySku": { "value": "Premium" },
+
+    "postgresqlAdministratorLogin": { "value": "dladmin" },
+    "storageSku": { "value": "Standard_LRS" },
+    "allowSharedKeyAccess": { "value": true },
+    "tags": { "value": { "environment": "test", "solution": "marketplace-sample" } }
+  }
+}

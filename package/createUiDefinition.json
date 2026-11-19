@@ -6,107 +6,153 @@
     "config": {
       "isWizard": true,
       "basics": {
-        "description": "Deploys Storage, Container Registry, PostgreSQL Flexible Server, and Key Vault. App Service hosting is not included."
+        "description": "## Deeplynx Deployment\n\nDeploy Azure Kubernetes Service and its supporting Azure resources.\n\n**Deployment Requirements:**\n\n- An active Azure subscription\n- Permission to create resources and role assignments at the target resource-group and service scopes\n- Sufficient regional AKS and VM quota\n- AKS Automatic support in the selected Azure public-cloud region, or AKS Standard availability in the selected Government region\n\n**Important:** Review networking and observability settings before proceeding. This package provisions hosting infrastructure only and does not deploy an application image or Kubernetes workload.\n\nFor additional information, see [Azure Documentation](https://learn.microsoft.com/azure/aks/)."
       }
     },
     "basics": [],
     "steps": [
       {
-        "name": "solutionConfig",
-        "label": "Solution Settings",
+        "name": "hostingConfig",
+        "label": "AKS Settings",
         "elements": [
           {
-            "name": "solutionPrefix",
-            "type": "Microsoft.Common.TextBox",
-            "label": "Solution name prefix",
-            "defaultValue": "deeplynx",
-            "toolTip": "3-10 lowercase letters or numbers, starting with a letter. A unique suffix is added automatically.",
+            "name": "aksObservabilityTier",
+            "type": "Microsoft.Common.DropDown",
+            "label": "Observability tier",
+            "defaultValue": "Container Insights and control-plane logs",
+            "toolTip": "Select the AKS monitoring resources to deploy. Full observability also creates Managed Prometheus and Managed Grafana.",
             "constraints": {
               "required": true,
-              "regex": "^[a-z][a-z0-9]{2,9}$",
-              "validationMessage": "Use 3-10 lowercase letters or numbers, starting with a letter."
+              "allowedValues": [
+                { "label": "No managed monitoring resources", "value": "None" },
+                { "label": "Container Insights and control-plane logs", "value": "Logs" },
+                { "label": "Full: logs, Managed Prometheus, and Managed Grafana", "value": "Full" }
+              ]
+            },
+            "visible": true
+          },
+          {
+            "name": "aksAutomaticNotice",
+            "type": "Microsoft.Common.InfoBox",
+            "options": {
+              "icon": "Info",
+              "text": "In Azure public cloud, AKS Automatic selects and manages node capacity from workload demand. Direct VM and node-count controls below are used only by the AKS Standard fallback in Azure Government."
+            },
+            "visible": true
+          },
+          {
+            "name": "aksSystemNodeVmSize",
+            "type": "Microsoft.Common.DropDown",
+            "label": "Government system node VM size",
+            "defaultValue": "D4as v5",
+            "toolTip": "Used only in Azure Government. Confirm SKU and quota availability in the selected region.",
+            "constraints": {
+              "required": true,
+              "allowedValues": [
+                { "label": "D4as v5", "value": "Standard_D4as_v5" },
+                { "label": "D4ds v5", "value": "Standard_D4ds_v5" },
+                { "label": "D8as v5", "value": "Standard_D8as_v5" }
+              ]
+            },
+            "visible": true
+          },
+          {
+            "name": "aksUserNodeVmSize",
+            "type": "Microsoft.Common.DropDown",
+            "label": "Government user node VM size",
+            "defaultValue": "D4as v5",
+            "toolTip": "Used only in Azure Government. Confirm SKU and quota availability in the selected region.",
+            "constraints": {
+              "required": true,
+              "allowedValues": [
+                { "label": "D4as v5", "value": "Standard_D4as_v5" },
+                { "label": "D4ds v5", "value": "Standard_D4ds_v5" },
+                { "label": "D8as v5", "value": "Standard_D8as_v5" }
+              ]
+            },
+            "visible": true
+          },
+          {
+            "name": "aksMinimumNodeCount",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Government minimum node count per pool",
+            "defaultValue": "1",
+            "toolTip": "Used only in Azure Government. Initial and minimum autoscaled capacity for the system and user node pools.",
+            "constraints": {
+              "required": true,
+              "validations": [
+                {
+                  "regex": "^([1-9]|10)$",
+                  "message": "Enter a whole number from 1 to 10."
+                }
+              ]
+            },
+            "visible": true
+          },
+          {
+            "name": "aksMaximumNodeCount",
+            "type": "Microsoft.Common.TextBox",
+            "label": "Government maximum node count per pool",
+            "defaultValue": "3",
+            "toolTip": "Used only in Azure Government. Additional nodes increase compute charges.",
+            "constraints": {
+              "required": true,
+              "validations": [
+                {
+                  "regex": "^([1-9]|10)$",
+                  "message": "Enter a whole number from 1 to 10."
+                },
+                {
+                  "isValid": "[greaterOrEquals(int(steps('hostingConfig').aksMaximumNodeCount), int(steps('hostingConfig').aksMinimumNodeCount))]",
+                  "message": "Maximum nodes must be at least the minimum."
+                }
+              ]
             },
             "visible": true
           }
         ]
       },
       {
-        "name": "hostingConfig",
-        "label": "App Service Settings",
+        "name": "networkingConfig",
+        "label": "Networking Settings",
         "elements": [
           {
-            "name": "appServiceSku",
-            "type": "Microsoft.Common.DropDown",
-            "label": "App Service plan size",
-            "defaultValue": "Premium v4 P0v4",
-            "toolTip": "Production and staging share capacity. Confirm regional availability before deployment.",
-            "constraints": {
-              "required": true,
-              "allowedValues": [
-                { "label": "Standard S1", "value": "S1" },
-                { "label": "Standard S2", "value": "S2" },
-                { "label": "Standard S3", "value": "S3" },
-                { "label": "Premium v4 P0v4", "value": "P0v4" },
-                { "label": "Premium v4 P1v4", "value": "P1v4" },
-                { "label": "Premium v4 P2v4", "value": "P2v4" },
-                { "label": "Premium v4 P3v4", "value": "P3v4" }
-              ]
-            },
-            "visible": true
-          },
-          {
-            "name": "appServiceAutoscaleEnabled",
+            "name": "enablePrivateNetworking",
             "type": "Microsoft.Common.CheckBox",
-            "label": "Enable CPU-based autoscaling",
-            "defaultValue": true,
-            "toolTip": "Scale out above 70% average CPU for 10 minutes; scale in below 30% for 15 minutes. Each action has a 5-minute cooldown.",
+            "label": "Enable private networking",
+            "defaultValue": false,
+            "toolTip": "For fresh deployments. The AKS API server and Storage, ACR, PostgreSQL, and Key Vault endpoints will be private.",
             "visible": true
           },
           {
-            "name": "appServiceMinimumInstanceCount",
+            "name": "privateNetworkingNotice",
+            "type": "Microsoft.Common.InfoBox",
+            "options": {
+              "icon": "Warning",
+              "text": "Private mode requires Premium ACR and adds private endpoint and DNS charges. The AKS API server and backing-service endpoints become private. Cluster administrators, image-push/deployment agents, and database initialization clients need private connectivity and DNS. VPN, ExpressRoute, peering, private runners, and DNS integration are not included. Supported clouds: Azure public and Azure Government."
+            },
+            "visible": "[steps('networkingConfig').enablePrivateNetworking]"
+          },
+          {
+            "name": "vnetAddressPrefix",
             "type": "Microsoft.Common.TextBox",
-            "label": "Minimum and default instance count",
-            "defaultValue": "1",
-            "toolTip": "Also the initial capacity and fixed capacity when autoscaling is disabled. Standard supports 1-10; Premium v4 supports 1-30.",
+            "label": "New VNet IPv4 CIDR",
+            "defaultValue": "10.0.0.0/22",
+            "toolTip": "Use a canonical, aligned RFC1918 range with at least 1,024 addresses (/22 or larger; prefix /8 through /22). Separate API-server, system-node, user-node, and private-endpoint subnets are allocated. Ensure this range does not overlap any network you intend to peer or connect.",
             "constraints": {
               "required": true,
               "validations": [
                 {
-                  "regex": "^([1-9]|[12][0-9]|30)$",
-                  "message": "Enter a whole number from 1 to 30."
+                  "regex": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(?:[89]|1[0-9]|2[0-2])$",
+                  "message": "Enter a canonical IPv4 CIDR with a prefix from /8 through /22."
                 },
                 {
-                  "isValid": "[if(startsWith(steps('hostingConfig').appServiceSku, 'P'), true, lessOrEquals(int(steps('hostingConfig').appServiceMinimumInstanceCount), 10))]",
-                  "message": "Standard plans support at most 10 instances."
+                  "isValid": "[if(and(equals(length(split(steps('networkingConfig').vnetAddressPrefix, '/')), 2), contains(map(range(8, 22), (n) => string(n)), last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), equals(length(split(first(split(steps('networkingConfig').vnetAddressPrefix, '/')), '.')), 4), empty(filter(split(first(split(steps('networkingConfig').vnetAddressPrefix, '/')), '.'), (octet) => not(contains(map(range(0, 255), (n) => string(n)), octet))))), and(or(startsWith(steps('networkingConfig').vnetAddressPrefix, '10.'), and(startsWith(steps('networkingConfig').vnetAddressPrefix, '172.'), greaterOrEquals(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 1))), 16), lessOrEquals(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 1))), 31), greaterOrEquals(int(last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), 12)), and(startsWith(steps('networkingConfig').vnetAddressPrefix, '192.168.'), greaterOrEquals(int(last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), 16))), equals(mod(add(add(mul(int(first(split(steps('networkingConfig').vnetAddressPrefix, '.'))), 16777216), mul(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 1))), 65536)), add(mul(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 2))), 256), int(last(split(first(split(steps('networkingConfig').vnetAddressPrefix, '/')), '.'))))), first(skip(parse('[16777216,8388608,4194304,2097152,1048576,524288,262144,131072,65536,32768,16384,8192,4096,2048,1024]'), sub(int(last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), 8)))), 0)), false)]",
+                  "message": "Enter a canonical, network-aligned RFC1918 IPv4 CIDR with at least 1,024 addresses (/22 or larger, such as 10.0.0.0/22; prefix /8 through /22). Host bits, public ranges, and /23 or smaller networks are not allowed."
                 }
               ]
             },
-            "visible": true
-          },
-          {
-            "name": "appServiceMaximumInstanceCount",
-            "type": "Microsoft.Common.TextBox",
-            "label": "Maximum instance count",
-            "defaultValue": "3",
-            "toolTip": "Must be at least the minimum. Additional instances increase compute charges.",
-            "constraints": {
-              "required": true,
-              "validations": [
-                {
-                  "regex": "^([1-9]|[12][0-9]|30)$",
-                  "message": "Enter a whole number from 1 to 30."
-                },
-                {
-                  "isValid": "[greaterOrEquals(int(steps('hostingConfig').appServiceMaximumInstanceCount), int(steps('hostingConfig').appServiceMinimumInstanceCount))]",
-                  "message": "Maximum instances must be at least the minimum."
-                },
-                {
-                  "isValid": "[if(startsWith(steps('hostingConfig').appServiceSku, 'P'), true, lessOrEquals(int(steps('hostingConfig').appServiceMaximumInstanceCount), 10))]",
-                  "message": "Standard plans support at most 10 instances."
-                }
-              ]
-            },
-            "visible": true
+            "visible": "[steps('networkingConfig').enablePrivateNetworking]"
           }
         ]
       },
@@ -128,7 +174,16 @@
                 { "label": "Premium", "value": "Premium" }
               ]
             },
-            "visible": true
+            "visible": "[not(steps('networkingConfig').enablePrivateNetworking)]"
+          },
+          {
+            "name": "privateRegistryNotice",
+            "type": "Microsoft.Common.InfoBox",
+            "options": {
+              "icon": "Warning",
+              "text": "Private networking requires Premium ACR. Premium is selected automatically and increases registry charges."
+            },
+            "visible": "[steps('networkingConfig').enablePrivateNetworking]"
           }
         ]
       },
@@ -174,19 +229,6 @@
         "label": "Storage Settings",
         "elements": [
           {
-            "name": "storageAccountPrefix",
-            "type": "Microsoft.Common.TextBox",
-            "label": "Storage account name prefix",
-            "defaultValue": "st",
-            "toolTip": "2-11 lowercase letters or numbers. A unique suffix is added automatically.",
-            "constraints": {
-              "required": true,
-              "regex": "^[a-z0-9]{2,11}$",
-              "validationMessage": "Use 2-11 lowercase letters or numbers only."
-            },
-            "visible": true
-          },
-          {
             "name": "storageSku",
             "type": "Microsoft.Common.DropDown",
             "label": "Redundancy",
@@ -216,15 +258,16 @@
     ],
     "outputs": {
       "location": "[location()]",
-      "solutionPrefix": "[steps('solutionConfig').solutionPrefix]",
-      "appServiceSku": "[steps('hostingConfig').appServiceSku]",
-      "appServiceAutoscaleEnabled": "[steps('hostingConfig').appServiceAutoscaleEnabled]",
-      "appServiceMinimumInstanceCount": "[int(steps('hostingConfig').appServiceMinimumInstanceCount)]",
-      "appServiceMaximumInstanceCount": "[int(steps('hostingConfig').appServiceMaximumInstanceCount)]",
-      "containerRegistrySku": "[steps('containerRegistryConfig').containerRegistrySku]",
+      "aksObservabilityTier": "[steps('hostingConfig').aksObservabilityTier]",
+      "aksSystemNodeVmSize": "[steps('hostingConfig').aksSystemNodeVmSize]",
+      "aksUserNodeVmSize": "[steps('hostingConfig').aksUserNodeVmSize]",
+      "aksMinimumNodeCount": "[int(steps('hostingConfig').aksMinimumNodeCount)]",
+      "aksMaximumNodeCount": "[int(steps('hostingConfig').aksMaximumNodeCount)]",
+      "enablePrivateNetworking": "[steps('networkingConfig').enablePrivateNetworking]",
+      "vnetAddressPrefix": "[if(steps('networkingConfig').enablePrivateNetworking, steps('networkingConfig').vnetAddressPrefix, '10.0.0.0/22')]",
+      "containerRegistrySku": "[if(steps('networkingConfig').enablePrivateNetworking, 'Premium', steps('containerRegistryConfig').containerRegistrySku)]",
       "postgresqlAdministratorLogin": "[steps('postgresqlConfig').postgresqlAdministratorLogin]",
       "postgresqlAdministratorPassword": "[steps('postgresqlConfig').postgresqlAdministratorPassword]",
-      "storageAccountPrefix": "[steps('storageConfig').storageAccountPrefix]",
       "storageSku": "[steps('storageConfig').storageSku]",
       "allowSharedKeyAccess": "[steps('storageConfig').allowSharedKeyAccess]"
     }

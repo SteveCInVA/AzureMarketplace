@@ -12,6 +12,9 @@ param name string
 ])
 param sku string = 'Basic'
 
+@description('Use Premium and disable public network access for Private Link.')
+param enablePrivateNetworking bool = false
+
 @description('Resource tags.')
 param tags object = {}
 
@@ -20,11 +23,12 @@ resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
   location: location
   tags: tags
   sku: {
-    name: sku
+    name: enablePrivateNetworking ? 'Premium' : sku
   }
   properties: {
     adminUserEnabled: false
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: enablePrivateNetworking ? 'Disabled' : 'Enabled'
+    networkRuleBypassOptions: enablePrivateNetworking ? 'None' : 'AzureServices'
   }
 }
 

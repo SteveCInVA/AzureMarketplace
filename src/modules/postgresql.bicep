@@ -11,6 +11,9 @@ param administratorLogin string
 @description('PostgreSQL administrator password.')
 param administratorPassword string
 
+@description('Disable public access, without VNet injection, for PostgreSQL Private Link.')
+param enablePrivateNetworking bool = false
+
 @description('Resource tags.')
 param tags object = {}
 
@@ -19,11 +22,11 @@ resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
   location: location
   tags: tags
   sku: {
-    name: 'Standard_B1ms'
-    tier: 'Burstable'
+    name: 'Standard_D2ds_v5'
+    tier: 'GeneralPurpose'
   }
   properties: {
-    version: '16'
+    version: '18'
     administratorLogin: administratorLogin
     administratorLoginPassword: administratorPassword
     authConfig: {
@@ -31,14 +34,18 @@ resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
       activeDirectoryAuth: 'Disabled'
     }
     storage: {
-      storageSizeGB: 32
-    }
+            type: 'PremiumV2_LRS'
+            iops: 3000
+            throughput: 125
+            storageSizeGB: 128
+            autoGrow: 'Disabled'
+        }
     backup: {
       backupRetentionDays: 7
       geoRedundantBackup: 'Disabled'
     }
     network: {
-      publicNetworkAccess: 'Enabled'
+      publicNetworkAccess: enablePrivateNetworking ? 'Disabled' : 'Enabled'
     }
     highAvailability: {
       mode: 'Disabled'

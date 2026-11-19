@@ -23,6 +23,9 @@ param accessTier string = 'Hot'
 @description('Allow Shared Key (account key) authorization. Keep false to require Microsoft Entra ID.')
 param allowSharedKeyAccess bool = false
 
+@description('Disable public network access when private endpoints are provisioned.')
+param enablePrivateNetworking bool = false
+
 @description('Resource tags.')
 param tags object = {}
 
@@ -41,7 +44,7 @@ resource storageAccount 'Microsoft.Storage/storageAccounts@2025-01-01' = {
     allowBlobPublicAccess: false
     allowSharedKeyAccess: allowSharedKeyAccess
     defaultToOAuthAuthentication: true
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: enablePrivateNetworking ? 'Disabled' : 'Enabled'
     encryption: {
       keySource: 'Microsoft.Storage'
       requireInfrastructureEncryption: true
