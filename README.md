@@ -85,7 +85,7 @@ Private mode supports Azure public cloud and Azure Government. The new VNet must
 
 Private mode also creates:
 
-- A user-assigned AKS cluster identity.
+- A user-assigned AKS cluster identity, with the API server and both node pools explicitly attached to the custom VNet. Public mode retains a system-assigned identity.
 - Network Contributor access at the custom VNet scope.
 - Four private endpoints and four cloud-specific private DNS zones.
 - Premium ACR regardless of the selected public-mode ACR tier.
@@ -93,6 +93,8 @@ Private mode also creates:
 The template does not create VPN, ExpressRoute, peering, private DNS resolvers, private runners, jump hosts, NSGs, user-defined routes, firewalls, or managed NAT egress. Cluster administrators and image, application, or database deployment clients must provide their own private connectivity and DNS.
 
 CIDR and cloud validation occurs locally and in the ARM template. Local validation cannot detect overlap with a customer's connected networks. ARM deployments are incremental, and a failed validation does not automatically roll back independently created resources.
+
+If AKS reports `Managed cluster 'Automatic' SKU should use SAMI when using managed vnet`, it is treating the network as AKS-managed. SAMI means system-assigned managed identity. For private/custom networking, keep the user-assigned identity and verify that `apiServerAccessProfile` enables VNet integration with the API-server subnet and that each `agentPoolProfiles` entry supplies `vnetSubnetID`. The stable `2025-10-01` API does not support `hostedSystemProfile`; it cannot replace these node subnet attachments.
 
 ## Observability
 
@@ -150,6 +152,8 @@ The AKS template is not an existing-resource migration mechanism. It does not mo
 4. Build and package: `./scripts/build.ps1 -Version <version>`.
 5. Preview `package/createUiDefinition.json` in the Create UI Definition Sandbox.
 6. Upload the ZIP from `dist/` to Partner Center.
+
+Run `pwsh -NoProfile -File .\tests\validate-aks-networking.ps1` for focused offline AKS Automatic public/private networking regression checks.
 
 No Azure what-if or deployment should be run without separate authorization. For an authorized deployment, `scripts/deploy-test.ps1` accepts a test parameter file and validates private CIDRs before contacting Azure.
 

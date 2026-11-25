@@ -16,7 +16,7 @@ param apiServerSubnetId string = ''
 @description('User node subnet for a private AKS Automatic cluster.')
 param userNodeSubnetId string = ''
 
-@description('Managed system node subnet for a private AKS Automatic cluster.')
+@description('System node subnet for a private AKS Automatic cluster.')
 param systemNodeSubnetId string = ''
 
 @description('Resource ID of the user-assigned identity used with a custom VNet.')
@@ -56,6 +56,17 @@ resource cluster 'Microsoft.ContainerService/managedClusters@2025-10-01' = {
   identity: clusterIdentity
   properties: {
     dnsPrefix: name
+    apiServerAccessProfile: enablePrivateNetworking ? {
+      enablePrivateCluster: true
+      enablePrivateClusterPublicFQDN: false
+      enableVnetIntegration: true
+      subnetId: apiServerSubnetId
+    } : {
+      enablePrivateCluster: false
+    }
+    networkProfile: enablePrivateNetworking ? {
+      outboundType: 'loadBalancer'
+    } : null
     nodeProvisioningProfile: {
       mode: 'Automatic'
     }
@@ -75,6 +86,7 @@ resource cluster 'Microsoft.ContainerService/managedClusters@2025-10-01' = {
         vmSize: 'Standard_D4ds_v7'
         osType: 'Linux'
         mode: 'System'
+        vnetSubnetID: enablePrivateNetworking ? systemNodeSubnetId : null
       }
       {
         name: 'userpool'
@@ -92,6 +104,7 @@ resource cluster 'Microsoft.ContainerService/managedClusters@2025-10-01' = {
         vmSize: 'Standard_D4ds_v7'
         osType: 'Linux'
         mode: 'User'
+        vnetSubnetID: enablePrivateNetworking ? userNodeSubnetId : null
       }
     ]
   }
