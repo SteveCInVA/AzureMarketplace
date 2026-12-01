@@ -21,6 +21,7 @@ try {
         $networkParameters = if ($private) {
             @"
 param enablePrivateNetworking = true
+param vnetAddressPrefix = '10.0.0.0/15'
 param apiServerSubnetId = '$vnetId/subnets/aks-api-server'
 param systemNodeSubnetId = '$vnetId/subnets/aks-system-nodes'
 param userNodeSubnetId = '$vnetId/subnets/aks-user-nodes'
@@ -51,6 +52,9 @@ $networkParameters
             Assert-AksNetwork ($api.enablePrivateCluster -and $api.enableVnetIntegration -and $api.enablePrivateClusterPublicFQDN -eq $false) 'Private API server must enable VNet integration and disable its public FQDN.'
             Assert-AksNetwork ($api.subnetId -eq "$vnetId/subnets/aks-api-server") 'API server did not use the supplied custom subnet.'
             Assert-AksNetwork ($cluster.properties.networkProfile.outboundType -eq 'loadBalancer') 'Custom VNet must use load-balancer egress.'
+            Assert-AksNetwork ($cluster.properties.networkProfile.serviceCidr -eq '172.16.0.0/16') 'Kubernetes service CIDR overlaps the custom VNet.'
+            Assert-AksNetwork ($cluster.properties.networkProfile.dnsServiceIP -eq '172.16.0.10') 'Kubernetes DNS service IP is outside the service CIDR.'
+            Assert-AksNetwork ($cluster.properties.networkProfile.podCidr -eq '172.17.0.0/16') 'Kubernetes pod CIDR overlaps the custom VNet.'
             foreach ($pool in $pools) {
                 $subnetName = if ($pool.mode -eq 'System') { 'aks-system-nodes' } else { 'aks-user-nodes' }
                 Assert-AksNetwork ($pool.vnetSubnetID -eq "$vnetId/subnets/$subnetName") "Pool $($pool.name) would fall back to an AKS-managed VNet."

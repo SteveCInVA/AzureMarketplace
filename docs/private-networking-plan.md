@@ -12,7 +12,7 @@ Current architecture and constraints are documented in:
 - [README](../README.md)
 - [src/modules/privateNetworking.bicep](../src/modules/privateNetworking.bicep)
 
-The current AKS private network uses a `/8` through `/22` RFC1918 VNet with four subnets: a delegated `/28` AKS API-server subnet, separate `/24` system and user node subnets, and a `/24` private-endpoint subnet.
+The current AKS private network uses a `/8` through `/15` RFC1918 VNet, defaulting to `10.0.0.0/15`, with four `/24` subnets: a delegated AKS API-server subnet, separate system and user node subnets, and a private-endpoint subnet.
 
 ## Historical App Service design
 

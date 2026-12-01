@@ -9,7 +9,7 @@
     "aksMaximumNodeCount": { "value": 3 },
 
     "enablePrivateNetworking": { "value": true },
-    "vnetAddressPrefix": { "value": "10.0.0.0/22" },
+    "vnetAddressPrefix": { "value": "10.0.0.0/15" },
     "containerRegistrySku": { "value": "Premium" },
 
     "postgresqlAdministratorLogin": { "value": "dladmin" },

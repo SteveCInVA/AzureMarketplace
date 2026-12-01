@@ -10,6 +10,9 @@ param containerRegistryName string
 @description('Create a private cluster and attach it to the supplied custom network.')
 param enablePrivateNetworking bool = false
 
+@description('Custom VNet CIDR. Used to select non-overlapping Kubernetes service and pod ranges.')
+param vnetAddressPrefix string = ''
+
 @description('API server subnet for a private AKS cluster.')
 param apiServerSubnetId string = ''
 
@@ -25,16 +28,14 @@ param clusterIdentityId string = ''
 @description('Log Analytics workspace resource ID for Container Insights.')
 param logAnalyticsWorkspaceResourceId string = ''
 
-@description('Enable managed Prometheus metrics collection.')
-param enablePrometheus bool = false
-
-@description('Default Azure Monitor workspace data collection rule resource ID.')
-param azureMonitorDataCollectionRuleId string = ''
-
 @description('Resource tags.')
 param tags object = {}
 
 var useContainerInsights = !empty(logAnalyticsWorkspaceResourceId)
+var vnetUsesTenRange = startsWith(vnetAddressPrefix, '10.')
+var serviceCidr = vnetUsesTenRange ? '172.16.0.0/16' : '192.168.0.0/16'
+var dnsServiceIP = vnetUsesTenRange ? '172.16.0.10' : '192.168.0.10'
+var podCidr = vnetUsesTenRange ? '172.17.0.0/16' : '10.244.0.0/16'
 var clusterIdentity = enablePrivateNetworking ? {
   type: 'UserAssigned'
   userAssignedIdentities: {
@@ -66,6 +67,9 @@ resource cluster 'Microsoft.ContainerService/managedClusters@2025-10-01' = {
     }
     networkProfile: enablePrivateNetworking ? {
       outboundType: 'loadBalancer'
+      serviceCidr: serviceCidr
+      dnsServiceIP: dnsServiceIP
+      podCidr: podCidr
     } : null
     nodeProvisioningProfile: {
       mode: 'Automatic'
@@ -98,7 +102,6 @@ resource cluster 'Microsoft.ContainerService/managedClusters@2025-10-01' = {
             '1'
             '2'
             '3'
-            '4'
         ]
         maxPods: 110
         vmSize: 'Standard_D4ds_v7'

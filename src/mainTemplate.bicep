@@ -47,8 +47,8 @@ param containerRegistrySku string = 'Basic'
 @description('Enable private-only service access for a fresh deployment. Requires private client connectivity and DNS; adds Premium ACR and private endpoint/DNS charges.')
 param enablePrivateNetworking bool = false
 
-@description('Private-mode VNet: canonical network-aligned RFC1918 IPv4 CIDR, /8 through /22. Must not overlap connected networks. Ignored in public mode.')
-param vnetAddressPrefix string = '10.0.0.0/22'
+@description('Private-mode VNet: canonical network-aligned RFC1918 IPv4 CIDR, /8 through /15. Must not overlap connected networks. Ignored in public mode.')
+param vnetAddressPrefix string = '10.0.0.0/15'
 
 @description('AKS Standard system node VM size. Used only in Azure Government; confirm regional availability before deployment.')
 param aksSystemNodeVmSize string = 'Standard_D4as_v5'
@@ -99,7 +99,7 @@ var effectiveContainerRegistrySku = enablePrivateNetworking ? 'Premium' : contai
 var privateCidr = enablePrivateNetworking ? parseCidr(vnetAddressPrefix) : { network: '', cidr: 0 }
 var isPrivate172 = startsWith(privateCidr.network, '172.') ? privateCidr.cidr >= 12 && int(split(privateCidr.network, '.')[1]) >= 16 && int(split(privateCidr.network, '.')[1]) <= 31 : false
 var isRfc1918 = startsWith(privateCidr.network, '10.') || isPrivate172 || (startsWith(privateCidr.network, '192.168.') && privateCidr.cidr >= 16)
-var addressPrefixIsValid = enablePrivateNetworking ? vnetAddressPrefix == '${privateCidr.network}/${privateCidr.cidr}' && privateCidr.cidr >= 8 && privateCidr.cidr <= 22 && isRfc1918 : true
+var addressPrefixIsValid = enablePrivateNetworking ? vnetAddressPrefix == '${privateCidr.network}/${privateCidr.cidr}' && privateCidr.cidr >= 8 && privateCidr.cidr <= 15 && isRfc1918 : true
 var usesAksAutomatic = environment().name == 'AzureCloud'
 
 module configurationValidation './modules/configurationValidation.bicep' = {
@@ -117,7 +117,7 @@ module privateNetworking './modules/privateNetworking.bicep' = if (enablePrivate
   params: {
     name: '${solutionPrefix}-vnet-${uniqueString(resourceGroup().id)}'
     location: location
-    vnetAddressPrefix: enablePrivateNetworking ? vnetAddressPrefix : '10.0.0.0/22'
+    vnetAddressPrefix: enablePrivateNetworking ? vnetAddressPrefix : '10.0.0.0/15'
     // Deliberately pass zero for invalid inputs so ARM parameter constraints reject them.
     #disable-next-line BCP329
     addressPrefixValidation: addressPrefixIsValid ? 1 : 0
@@ -206,13 +206,12 @@ module aksAutomatic './modules/aksAutomatic.bicep' = if (usesAksAutomatic) {
     name: aksClusterName
     containerRegistryName: containerRegistry.outputs.name
     enablePrivateNetworking: enablePrivateNetworking
+    vnetAddressPrefix: vnetAddressPrefix
     apiServerSubnetId: enablePrivateNetworking ? privateNetworking!.outputs.apiServerSubnetId : ''
     userNodeSubnetId: enablePrivateNetworking ? privateNetworking!.outputs.userNodeSubnetId : ''
     systemNodeSubnetId: enablePrivateNetworking ? privateNetworking!.outputs.systemNodeSubnetId : ''
     clusterIdentityId: enablePrivateNetworking ? privateNetworking!.outputs.clusterIdentityId : ''
     logAnalyticsWorkspaceResourceId: aksObservability.outputs.logAnalyticsWorkspaceId
-    enablePrometheus: aksObservabilityTier == 'Full'
-    azureMonitorDataCollectionRuleId: aksObservability.outputs.azureMonitorDataCollectionRuleId
     tags: tags
   }
 }
@@ -225,6 +224,7 @@ module aksStandard './modules/aksStandard.bicep' = if (!usesAksAutomatic) {
     name: aksClusterName
     containerRegistryName: containerRegistry.outputs.name
     enablePrivateNetworking: enablePrivateNetworking
+    vnetAddressPrefix: vnetAddressPrefix
     apiServerSubnetId: enablePrivateNetworking ? privateNetworking!.outputs.apiServerSubnetId : ''
     nodeSubnetId: enablePrivateNetworking ? privateNetworking!.outputs.userNodeSubnetId : ''
     clusterIdentityId: enablePrivateNetworking ? privateNetworking!.outputs.clusterIdentityId : ''
@@ -233,12 +233,10 @@ module aksStandard './modules/aksStandard.bicep' = if (!usesAksAutomatic) {
     minimumNodeCount: aksMinimumNodeCount
     maximumNodeCount: aksMaximumNodeCount
     logAnalyticsWorkspaceResourceId: aksObservability.outputs.logAnalyticsWorkspaceId
-    enablePrometheus: aksObservabilityTier == 'Full'
-    azureMonitorDataCollectionRuleId: aksObservability.outputs.azureMonitorDataCollectionRuleId
     tags: tags
   }
 }
-/*
+
 module privateEndpoints './modules/privateEndpoints.bicep' = if (enablePrivateNetworking) {
   name: 'privateEndpoints'
   params: {
@@ -299,4 +297,3 @@ output postgresqlServerId string = postgresql.outputs.id
 output postgresqlServerFqdn string = postgresql.outputs.fullyQualifiedDomainName
 output keyVaultId string = keyVault.outputs.id
 output keyVaultUri string = keyVault.outputs.vaultUri
-*/

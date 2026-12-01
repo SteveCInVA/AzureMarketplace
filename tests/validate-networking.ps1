@@ -9,8 +9,8 @@ function Assert-Network($Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
 
-$validPrefixes = @('10.0.0.0/22', '10.24.8.0/22', '10.0.0.0/8', '172.16.0.0/12', '172.31.252.0/22', '192.168.0.0/16')
-$invalidPrefixes = @('10.0.1.0/22', '10.0.0.1/22', '10.256.0.0/22', '8.8.0.0/16', '10.0.0.0/23', '10.0.0.0/24', '172.16.0.0/11', '192.168.0.0/15', '10.00.0.0/22', '10.0.0.0/022', '::/16', 'invalid', '')
+$validPrefixes = @((8..15 | ForEach-Object { "10.0.0.0/$_" })) + @('10.24.0.0/15', '10.254.0.0/15', '172.16.0.0/12', '172.30.0.0/15')
+$invalidPrefixes = @((16..22 | ForEach-Object { "10.0.0.0/$_" })) + @('10.0.0.0/7', '10.25.0.0/15', '10.0.0.1/15', '10.256.0.0/15', '8.8.0.0/15', '10.0.0.0/23', '10.0.0.0/24', '172.16.0.0/11', '172.31.0.0/15', '192.168.0.0/15', '192.168.0.0/16', '10.00.0.0/15', '10.0.0.0/015', '::/15', 'invalid', '')
 foreach ($prefix in $validPrefixes) {
     Assert-NetworkingParameters -EnablePrivateNetworking $true -VnetAddressPrefix $prefix
 }
@@ -32,7 +32,7 @@ $originalPassword = $env:MARKETPLACE_TEST_PASSWORD
 try {
     $env:MARKETPLACE_TEST_PASSWORD = 'offline-test-placeholder'
     $invalidParametersPath = Join-Path $work 'invalid-deployment.parameters.json'
-    [IO.File]::WriteAllText($invalidParametersPath, '{"parameters":{"enablePrivateNetworking":{"value":true},"vnetAddressPrefix":{"value":"10.0.1.0/22"}}}')
+    [IO.File]::WriteAllText($invalidParametersPath, '{"parameters":{"enablePrivateNetworking":{"value":true},"vnetAddressPrefix":{"value":"10.0.0.0/16"}}}')
     $entryPointRejected = $false
     try {
         & {
@@ -50,13 +50,18 @@ try {
         @{ Name = 'public-default'; Private = $false; Prefix = 'unused-invalid'; Cloud = 'AzureCloud'; Registry = 'Basic' },
         @{ Name = 'public'; Private = $false; Prefix = 'unused-invalid'; Cloud = 'AzureCloud'; Registry = 'Standard' },
         @{ Name = 'private'; Private = $privateTest.enablePrivateNetworking.value; Prefix = $privateTest.vnetAddressPrefix.value; Cloud = 'AzureCloud'; Registry = $privateTest.containerRegistrySku.value },
-        @{ Name = 'smallest'; Private = $true; Prefix = '10.24.8.0/22'; Cloud = 'AzureCloud'; Registry = 'Basic' },
+        @{ Name = 'smallest'; Private = $true; Prefix = '10.24.0.0/15'; Cloud = 'AzureCloud'; Registry = 'Basic' },
+        @{ Name = 'largest'; Private = $true; Prefix = '10.0.0.0/8'; Cloud = 'AzureCloud'; Registry = 'Basic' },
+        @{ Name = 'private-172'; Private = $true; Prefix = '172.30.0.0/15'; Cloud = 'AzureCloud'; Registry = 'Basic' },
         @{ Name = 'government'; Private = $true; Prefix = '172.16.0.0/12'; Cloud = 'AzureUSGovernment'; Registry = 'Basic' },
-        @{ Name = 'misaligned'; Private = $true; Prefix = '10.0.1.0/22'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
-        @{ Name = 'public-cidr'; Private = $true; Prefix = '8.8.0.0/16'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
-        @{ Name = 'too-small'; Private = $true; Prefix = '10.0.0.0/24'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
-        @{ Name = 'invalid-ipv4'; Private = $true; Prefix = '10.256.0.0/22'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
-        @{ Name = 'unsupported-cloud'; Private = $true; Prefix = '10.0.0.0/22'; Cloud = 'AzureChinaCloud'; Registry = 'Basic'; Rejected = $true }
+        @{ Name = 'misaligned'; Private = $true; Prefix = '10.25.0.0/15'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
+        @{ Name = 'public-cidr'; Private = $true; Prefix = '8.8.0.0/15'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
+        @{ Name = 'too-small'; Private = $true; Prefix = '10.0.0.0/16'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
+        @{ Name = 'too-large'; Private = $true; Prefix = '10.0.0.0/7'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
+        @{ Name = 'private-172-overflow'; Private = $true; Prefix = '172.16.0.0/11'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
+        @{ Name = 'private-192-overflow'; Private = $true; Prefix = '192.168.0.0/15'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
+        @{ Name = 'invalid-ipv4'; Private = $true; Prefix = '10.256.0.0/15'; Cloud = 'AzureCloud'; Registry = 'Basic'; Rejected = $true },
+        @{ Name = 'unsupported-cloud'; Private = $true; Prefix = '10.0.0.0/15'; Cloud = 'AzureChinaCloud'; Registry = 'Basic'; Rejected = $true }
     )
     foreach ($case in $cases) {
         $storageSuffix = if ($case.Cloud -eq 'AzureUSGovernment') { 'core.usgovcloudapi.net' } else { 'core.windows.net' }
@@ -111,9 +116,11 @@ param containerRegistrySku = '$($case.Registry)'
         $subnets = @($network.properties.subnets)
         Assert-Network ($subnets.Count -eq 4) 'Expected exactly four subnets.'
         $expectedSubnets = switch ($case.Name) {
-            'private' { '10.0.0.0/28'; '10.0.1.0/24'; '10.0.2.0/24'; '10.0.3.0/24' }
-            'smallest' { '10.24.8.0/28'; '10.24.9.0/24'; '10.24.10.0/24'; '10.24.11.0/24' }
-            'government' { '172.16.0.0/28'; '172.16.1.0/24'; '172.16.2.0/24'; '172.16.3.0/24' }
+            'private' { '10.0.0.0/24'; '10.0.1.0/24'; '10.0.2.0/24'; '10.0.3.0/24' }
+            'smallest' { '10.24.0.0/24'; '10.24.1.0/24'; '10.24.2.0/24'; '10.24.3.0/24' }
+            'largest' { '10.0.0.0/24'; '10.0.1.0/24'; '10.0.2.0/24'; '10.0.3.0/24' }
+            'private-172' { '172.30.0.0/24'; '172.30.1.0/24'; '172.30.2.0/24'; '172.30.3.0/24' }
+            'government' { '172.16.0.0/24'; '172.16.1.0/24'; '172.16.2.0/24'; '172.16.3.0/24' }
         }
         Assert-Network (($subnets.properties.addressPrefix -join ',') -eq ($expectedSubnets -join ',')) 'Incorrect CIDR subnet derivation.'
         Assert-Network ($subnets[0].properties.delegations[0].properties.serviceName -eq 'Microsoft.ContainerService/managedClusters') 'Missing AKS API-server delegation.'

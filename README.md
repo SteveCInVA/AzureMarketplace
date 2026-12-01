@@ -74,11 +74,11 @@ Private networking is intended for fresh deployments and defaults to disabled.
 | Public | No solution VNet or Private Link resources; AKS uses its public API server; ACR, Storage, PostgreSQL, and Key Vault retain selected public access settings |
 | Private | Custom VNet, private AKS API server, private endpoints for Blob, ACR, PostgreSQL, and Key Vault, and private DNS links |
 
-Private mode supports Azure public cloud and Azure Government. The new VNet must use a canonical, aligned RFC1918 IPv4 range from `/8` through `/22`. The default is `10.0.0.0/22`.
+Private mode supports Azure public cloud and Azure Government. The new VNet must use a canonical, aligned RFC1918 IPv4 range from `/8` through `/15` (at least 131,072 addresses). The default is `10.0.0.0/15`. Ranges must remain wholly within RFC1918 space; `192.168.0.0/16` is too small.
 
 | Subnet | Default range | Purpose |
 |---|---|---|
-| `aks-api-server` | `10.0.0.0/28` | AKS private API-server VNet integration |
+| `aks-api-server` | `10.0.0.0/24` | AKS private API-server VNet integration |
 | `aks-system-nodes` | `10.0.1.0/24` | AKS Automatic managed system nodes |
 | `aks-user-nodes` | `10.0.2.0/24` | AKS Automatic user nodes; also used by AKS Standard private node pools |
 | `private-endpoints` | `10.0.3.0/24` | Blob, ACR, PostgreSQL, and Key Vault private endpoints |

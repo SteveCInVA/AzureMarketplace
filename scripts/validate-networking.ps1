@@ -1,13 +1,13 @@
 function Assert-NetworkingParameters {
     param(
         [bool]$EnablePrivateNetworking,
-        [string]$VnetAddressPrefix = '10.0.0.0/22'
+        [string]$VnetAddressPrefix = '10.0.0.0/15'
     )
 
     if (-not $EnablePrivateNetworking) { return }
 
-    $message = 'vnetAddressPrefix must be a canonical, network-aligned RFC1918 IPv4 CIDR (/8 through /22), for example 10.0.0.0/22. Choose a range that does not overlap connected networks.'
-    if ($VnetAddressPrefix -cnotmatch '^((?:0|[1-9][0-9]{0,2})\.){3}(?:0|[1-9][0-9]{0,2})/(?:[89]|1[0-9]|2[0-2])$') {
+    $message = 'vnetAddressPrefix must be a canonical, network-aligned RFC1918 IPv4 CIDR (/8 through /15), for example 10.0.0.0/15. Choose a range that does not overlap connected networks.'
+    if ($VnetAddressPrefix -cnotmatch '^((?:0|[1-9][0-9]{0,2})\.){3}(?:0|[1-9][0-9]{0,2})/(?:[89]|1[0-5])$') {
         throw $message
     }
 

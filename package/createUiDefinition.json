@@ -137,18 +137,18 @@
             "name": "vnetAddressPrefix",
             "type": "Microsoft.Common.TextBox",
             "label": "New VNet IPv4 CIDR",
-            "defaultValue": "10.0.0.0/22",
-            "toolTip": "Use a canonical, aligned RFC1918 range with at least 1,024 addresses (/22 or larger; prefix /8 through /22). Separate API-server, system-node, user-node, and private-endpoint subnets are allocated. Ensure this range does not overlap any network you intend to peer or connect.",
+            "defaultValue": "10.0.0.0/15",
+            "toolTip": "Use a canonical, aligned RFC1918 range with at least 131,072 addresses (/15 or larger; prefix /8 through /15). Separate API-server, system-node, user-node, and private-endpoint subnets are allocated. Ensure this range does not overlap any network you intend to peer or connect.",
             "constraints": {
               "required": true,
               "validations": [
                 {
-                  "regex": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(?:[89]|1[0-9]|2[0-2])$",
-                  "message": "Enter a canonical IPv4 CIDR with a prefix from /8 through /22."
+                  "regex": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/(?:[89]|1[0-5])$",
+                  "message": "Enter a canonical IPv4 CIDR with a prefix from /8 through /15."
                 },
                 {
-                  "isValid": "[if(and(equals(length(split(steps('networkingConfig').vnetAddressPrefix, '/')), 2), contains(map(range(8, 22), (n) => string(n)), last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), equals(length(split(first(split(steps('networkingConfig').vnetAddressPrefix, '/')), '.')), 4), empty(filter(split(first(split(steps('networkingConfig').vnetAddressPrefix, '/')), '.'), (octet) => not(contains(map(range(0, 255), (n) => string(n)), octet))))), and(or(startsWith(steps('networkingConfig').vnetAddressPrefix, '10.'), and(startsWith(steps('networkingConfig').vnetAddressPrefix, '172.'), greaterOrEquals(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 1))), 16), lessOrEquals(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 1))), 31), greaterOrEquals(int(last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), 12)), and(startsWith(steps('networkingConfig').vnetAddressPrefix, '192.168.'), greaterOrEquals(int(last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), 16))), equals(mod(add(add(mul(int(first(split(steps('networkingConfig').vnetAddressPrefix, '.'))), 16777216), mul(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 1))), 65536)), add(mul(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 2))), 256), int(last(split(first(split(steps('networkingConfig').vnetAddressPrefix, '/')), '.'))))), first(skip(parse('[16777216,8388608,4194304,2097152,1048576,524288,262144,131072,65536,32768,16384,8192,4096,2048,1024]'), sub(int(last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), 8)))), 0)), false)]",
-                  "message": "Enter a canonical, network-aligned RFC1918 IPv4 CIDR with at least 1,024 addresses (/22 or larger, such as 10.0.0.0/22; prefix /8 through /22). Host bits, public ranges, and /23 or smaller networks are not allowed."
+                  "isValid": "[if(and(equals(length(split(steps('networkingConfig').vnetAddressPrefix, '/')), 2), contains(map(range(8, 15), (n) => string(n)), last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), equals(length(split(first(split(steps('networkingConfig').vnetAddressPrefix, '/')), '.')), 4), empty(filter(split(first(split(steps('networkingConfig').vnetAddressPrefix, '/')), '.'), (octet) => not(contains(map(range(0, 255), (n) => string(n)), octet))))), and(or(startsWith(steps('networkingConfig').vnetAddressPrefix, '10.'), and(startsWith(steps('networkingConfig').vnetAddressPrefix, '172.'), greaterOrEquals(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 1))), 16), lessOrEquals(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 1))), 31), greaterOrEquals(int(last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), 12)), and(startsWith(steps('networkingConfig').vnetAddressPrefix, '192.168.'), greaterOrEquals(int(last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), 16))), equals(mod(add(add(mul(int(first(split(steps('networkingConfig').vnetAddressPrefix, '.'))), 16777216), mul(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 1))), 65536)), add(mul(int(first(skip(split(steps('networkingConfig').vnetAddressPrefix, '.'), 2))), 256), int(last(split(first(split(steps('networkingConfig').vnetAddressPrefix, '/')), '.'))))), first(skip(parse('[16777216,8388608,4194304,2097152,1048576,524288,262144,131072]'), sub(int(last(split(steps('networkingConfig').vnetAddressPrefix, '/'))), 8)))), 0)), false)]",
+                  "message": "Enter a canonical, network-aligned RFC1918 IPv4 CIDR with at least 131,072 addresses (/15 or larger, such as 10.0.0.0/15; prefix /8 through /15). Host bits, public ranges, and /16 or smaller networks are not allowed."
                 }
               ]
             },
@@ -264,7 +264,7 @@
       "aksMinimumNodeCount": "[int(steps('hostingConfig').aksMinimumNodeCount)]",
       "aksMaximumNodeCount": "[int(steps('hostingConfig').aksMaximumNodeCount)]",
       "enablePrivateNetworking": "[steps('networkingConfig').enablePrivateNetworking]",
-      "vnetAddressPrefix": "[if(steps('networkingConfig').enablePrivateNetworking, steps('networkingConfig').vnetAddressPrefix, '10.0.0.0/22')]",
+      "vnetAddressPrefix": "[if(steps('networkingConfig').enablePrivateNetworking, steps('networkingConfig').vnetAddressPrefix, '10.0.0.0/15')]",
       "containerRegistrySku": "[if(steps('networkingConfig').enablePrivateNetworking, 'Premium', steps('containerRegistryConfig').containerRegistrySku)]",
       "postgresqlAdministratorLogin": "[steps('postgresqlConfig').postgresqlAdministratorLogin]",
       "postgresqlAdministratorPassword": "[steps('postgresqlConfig').postgresqlAdministratorPassword]",

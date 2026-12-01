@@ -26,7 +26,7 @@ $privateEnabled = $deploymentParameters.enablePrivateNetworking.value
 if ($null -ne $privateEnabled -and $privateEnabled -isnot [bool]) {
     throw 'enablePrivateNetworking must be a JSON boolean.'
 }
-$cidr = if ($null -ne $deploymentParameters.vnetAddressPrefix) { $deploymentParameters.vnetAddressPrefix.value } else { '10.0.0.0/22' }
+$cidr = if ($null -ne $deploymentParameters.vnetAddressPrefix) { $deploymentParameters.vnetAddressPrefix.value } else { '10.0.0.0/15' }
 Assert-NetworkingParameters -EnablePrivateNetworking ($privateEnabled -eq $true) -VnetAddressPrefix $cidr
 
 if ($PSCmdlet.ShouldProcess($ResourceGroup, "Create or update resource group and deploy solution")) {

@@ -10,6 +10,9 @@ param containerRegistryName string
 @description('Create a private cluster and attach it to the supplied custom network.')
 param enablePrivateNetworking bool = false
 
+@description('Custom VNet CIDR. Used to select non-overlapping Kubernetes service and pod ranges.')
+param vnetAddressPrefix string = ''
+
 @description('API server subnet for a private AKS cluster.')
 param apiServerSubnetId string = ''
 
@@ -38,12 +41,6 @@ param maximumNodeCount int = 3
 @description('Log Analytics workspace resource ID for Container Insights.')
 param logAnalyticsWorkspaceResourceId string = ''
 
-@description('Enable managed Prometheus metrics collection.')
-param enablePrometheus bool = false
-
-@description('Default Azure Monitor workspace data collection rule resource ID.')
-param azureMonitorDataCollectionRuleId string = ''
-
 @description('Resource tags.')
 param tags object = {}
 
@@ -57,6 +54,10 @@ var clusterIdentity = enablePrivateNetworking ? {
   type: 'SystemAssigned'
 }
 var nodeSubnet = enablePrivateNetworking ? nodeSubnetId : null
+var vnetUsesTenRange = startsWith(vnetAddressPrefix, '10.')
+var serviceCidr = vnetUsesTenRange ? '172.16.0.0/16' : '192.168.0.0/16'
+var dnsServiceIP = vnetUsesTenRange ? '172.16.0.10' : '192.168.0.10'
+var podCidr = vnetUsesTenRange ? '172.17.0.0/16' : '10.244.0.0/16'
 
 #disable-next-line BCP081
 resource cluster 'Microsoft.ContainerService/managedClusters@2025-10-01' = {
@@ -132,6 +133,9 @@ resource cluster 'Microsoft.ContainerService/managedClusters@2025-10-01' = {
       networkPolicy: 'cilium'
       loadBalancerSku: 'standard'
       outboundType: 'loadBalancer'
+      serviceCidr: enablePrivateNetworking ? serviceCidr : null
+      dnsServiceIP: enablePrivateNetworking ? dnsServiceIP : null
+      podCidr: enablePrivateNetworking ? podCidr : null
     }
     autoUpgradeProfile: {
       upgradeChannel: 'stable'
@@ -164,11 +168,6 @@ resource cluster 'Microsoft.ContainerService/managedClusters@2025-10-01' = {
         intervalHours: 24
       }
     }
-    azureMonitorProfile: {
-      metrics: {
-        enabled: enablePrometheus
-      }
-    }
     addonProfiles: {
       omsagent: {
         enabled: useContainerInsights
@@ -197,16 +196,6 @@ resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     roleDefinitionId: acrPullRoleDefinitionId
     principalId: cluster.properties.identityProfile.kubeletidentity.objectId
     principalType: 'ServicePrincipal'
-  }
-}
-
-#disable-next-line BCP174
-resource prometheusAssociation 'Microsoft.ContainerService/managedClusters/providers/dataCollectionRuleAssociations@2025-05-11' = if (enablePrometheus) {
-  name: '${cluster.name}/microsoft.insights/${name}-prometheus'
-  location: location
-  properties: {
-    description: 'Association of the Azure Monitor workspace data collection rule with this AKS cluster.'
-    dataCollectionRuleId: azureMonitorDataCollectionRuleId
   }
 }
 

@@ -70,7 +70,7 @@ function evaluate(expression, state) {
 
 assert.equal(controls.enablePrivateNetworking.type, 'Microsoft.Common.CheckBox');
 assert.equal(controls.enablePrivateNetworking.defaultValue, false);
-assert.equal(controls.vnetAddressPrefix.defaultValue, '10.0.0.0/22');
+assert.equal(controls.vnetAddressPrefix.defaultValue, '10.0.0.0/15');
 assert.equal(controls.vnetAddressPrefix.constraints.required, true);
 assert.equal(hostingControls.aksObservabilityTier.defaultValue, 'Container Insights and control-plane logs');
 assert.equal(hostingControls.aksMinimumNodeCount.defaultValue, '1');
@@ -82,18 +82,23 @@ const state = {
 };
 assert.throws(() => evaluate("[equals(parse('[1,2]')[0], 1)]", state), /Sandbox converter rejects array indexing/);
 const validation = controls.vnetAddressPrefix.constraints.validations.find(rule => rule.isValid).isValid;
-for (const prefix of [...Array.from({ length: 15 }, (_, i) => `10.0.0.0/${i + 8}`), '10.24.8.0/22', '10.255.252.0/22', '172.16.0.0/12', '172.31.252.0/22', '192.168.0.0/16']) {
+const cidrRegex = new RegExp(controls.vnetAddressPrefix.constraints.validations.find(rule => rule.regex).regex);
+for (const prefix of [...Array.from({ length: 8 }, (_, i) => `10.0.0.0/${i + 8}`), '10.24.0.0/15', '10.254.0.0/15', '172.16.0.0/12', '172.30.0.0/15']) {
     state.networkingConfig.vnetAddressPrefix = prefix;
+    assert.equal(cidrRegex.test(prefix), true, `Valid UI CIDR rejected by regex: ${prefix}`);
     assert.equal(evaluate(validation, state), true, `Valid UI CIDR rejected: ${prefix}`);
 }
-for (const prefix of ['10.0.1.0/22', '10.0.0.1/22', '10.256.0.0/22', '8.8.0.0/16', '10.0.0.0/23', '10.0.0.0/24', '172.16.0.0/11', '192.168.0.0/15', '10.00.0.0/22', '10.0.0.0/022', '::/16', 'invalid', '', '10.0.0.0/22/23', '10.0.0/22', '10.0.0.0.0/22']) {
+for (const prefix of [...Array.from({ length: 7 }, (_, i) => `10.0.0.0/${i + 16}`), '10.0.0.0/7', '10.25.0.0/15', '10.0.0.1/15', '10.256.0.0/15', '8.8.0.0/15', '10.0.0.0/23', '10.0.0.0/24', '172.16.0.0/11', '172.31.0.0/15', '192.168.0.0/15', '192.168.0.0/16', '10.00.0.0/15', '10.0.0.0/015', '::/15', 'invalid', '', '10.0.0.0/15/16', '10.0.0/15', '10.0.0.0.0/15']) {
     state.networkingConfig.vnetAddressPrefix = prefix;
     assert.equal(evaluate(validation, state), false, `Invalid UI CIDR accepted: ${prefix}`);
 }
+for (const prefix of [7, 16, 17, 18, 19, 20, 21, 22]) {
+    assert.equal(cidrRegex.test(`10.0.0.0/${prefix}`), false, `Out-of-range UI prefix accepted by regex: /${prefix}`);
+}
 for (const enabled of [false, true]) {
-    state.networkingConfig = { enablePrivateNetworking: enabled, vnetAddressPrefix: enabled ? '192.168.8.0/22' : '' };
+    state.networkingConfig = { enablePrivateNetworking: enabled, vnetAddressPrefix: enabled ? '172.30.0.0/15' : '' };
     assert.equal(evaluate(ui.parameters.outputs.enablePrivateNetworking, state), enabled);
-    assert.equal(evaluate(ui.parameters.outputs.vnetAddressPrefix, state), enabled ? '192.168.8.0/22' : '10.0.0.0/22');
+    assert.equal(evaluate(ui.parameters.outputs.vnetAddressPrefix, state), enabled ? '172.30.0.0/15' : '10.0.0.0/15');
     assert.equal(evaluate(ui.parameters.outputs.containerRegistrySku, state), enabled ? 'Premium' : 'Standard');
     assert.equal(evaluate(controls.vnetAddressPrefix.visible, state), enabled);
     assert.equal(evaluate(controls.privateNetworkingNotice.visible, state), enabled);

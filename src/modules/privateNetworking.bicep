@@ -4,12 +4,12 @@ param location string
 @description('Solution VNet name.')
 param name string
 
-@description('Canonical RFC1918 IPv4 CIDR, /8 through /22, validated by the root template.')
+@description('Canonical RFC1918 IPv4 CIDR, /8 through /15, validated by the root template.')
 param vnetAddressPrefix string
 
 @minValue(1)
 @maxValue(2147483647)
-@description('Positive validation sentinel: the root passes 1 for a canonical, aligned RFC1918 IPv4 CIDR (/8 through /22), or 0 to reject it.')
+@description('Positive validation sentinel: the root passes 1 for a canonical, aligned RFC1918 IPv4 CIDR (/8 through /15), or 0 to reject it.')
 param addressPrefixValidation int
 
 @minValue(1)
@@ -59,33 +59,25 @@ resource network 'Microsoft.Network/virtualNetworks@2025-01-01' = {
       {
         name: 'aks-api-server'
         properties: {
-          addressPrefix: cidrSubnet(vnetAddressPrefix, 28, 0)
-          delegations: [
-            {
-              name: 'aks-api-server'
-              properties: {
-                serviceName: 'Microsoft.ContainerService/managedClusters'
-              }
-            }
-          ]
+          addressPrefix: cidrSubnet(vnetAddressPrefix, 16, 0)
         }
       }
       {
         name: 'aks-system-nodes'
         properties: {
-          addressPrefix: cidrSubnet(vnetAddressPrefix, 24, 1)
+          addressPrefix: cidrSubnet(vnetAddressPrefix, 24, 257)
         }
       }
       {
         name: 'aks-user-nodes'
         properties: {
-          addressPrefix: cidrSubnet(vnetAddressPrefix, 24, 2)
+          addressPrefix: cidrSubnet(vnetAddressPrefix, 24, 258)
         }
       }
       {
         name: 'private-endpoints'
         properties: {
-          addressPrefix: cidrSubnet(vnetAddressPrefix, 24, 3)
+          addressPrefix: cidrSubnet(vnetAddressPrefix, 24, 259)
           privateEndpointNetworkPolicies: 'Disabled'
         }
       }
